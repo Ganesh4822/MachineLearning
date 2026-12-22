@@ -1,0 +1,16 @@
+[package]
+name = "gallery-ffi"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gallery-core = { version = "0.1.0", path = "../core" }
+thiserror = "2.0.21"
+uniffi = "0.33.0"
+
+[lib]
+# cdylib = the .so loaded on Android; lib = lets tests link it on a PC.
+crate-type = ["cdylib", "lib"]
+
+[dev-dependencies]
+tempfile = "3.27.0"

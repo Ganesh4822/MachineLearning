@@ -1,0 +1,17 @@
+# Rust
+rust/target/
+*.db
+*.db-wal
+*.db-shm
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+android/app/src/main/jniLibs/
+*.iml
+.idea/
+.DS_Store
+captures/

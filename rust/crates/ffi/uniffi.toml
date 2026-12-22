@@ -1,0 +1,3 @@
+[bindings.kotlin]
+package_name = "dev.localgallery.core"
+cdylib_name = "gallery_ffi"

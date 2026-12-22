@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/ffi", "cli", "uniffi-bindgen"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+# Keep symbols: UniFFI's binding generator reads metadata from them.
+strip = "debuginfo"
