@@ -99,9 +99,9 @@ Phone-specific facts:
 - Search: by date, person, album and photo/video.
 
 ### 3.3 Face recognition (on the phone)
-- **Models:** **YuNet** finds faces (≈0.2 MB) and **SFace** recognises them (an int8 version of roughly 10 MB exists), both from OpenCV Zoo. They are small enough for an APK. Confirm the LICENSE file in each model folder (reported as Apache-2.0).
+- **Models:** **YuNet** (2026may, MIT) finds faces (≈0.2 MB) and **SFace** (Apache-2.0) recognises them, both from OpenCV Zoo; licences confirmed from the model folders. SFace's int8 version uses an operator `tract` doesn't support, so the app ships the full-precision model (38.7 MB, read in place from the APK). See `models/README.md`.
 - **Steps:** find faces → drop tiny or blurry ones → align each face using 5 landmark points → turn it into a vector of numbers → group similar faces into people → you name, merge and split. Your corrections are never undone by later regrouping.
-- **Runtime:** start with **`tract`** (pure Rust, builds for Android with no extra native libraries). Phase 0 checks that it runs these two models and how fast. If it's too slow, switch to **ONNX Runtime** via `ort` with the `.so` from the official Android package (`load-dynamic`). Don't depend on NNAPI, which Android 15 deprecated.
+- **Runtime:** **`tract`** (pure Rust, builds for Android with no extra native libraries) runs both models: about 90 ms per photo for detection (two passes) and 30 ms per face on a desktop core. If it proves too slow on phones, switch to **ONNX Runtime** via `ort` with the `.so` from the official Android package (`load-dynamic`). Don't depend on NNAPI, which Android 15 deprecated.
 - **Battery and heat:** the first scan of a big library runs as a WorkManager job **only while charging and idle**, in batches with checkpoints. Expect it to be an overnight job for large libraries; Phase 0 measures the actual speed. New photos are processed in small batches as they arrive.
 - Vectors from different models can't be compared. The model name is stored with each vector, and changing models means re-scanning.
 

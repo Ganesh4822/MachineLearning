@@ -10,6 +10,12 @@ pub enum Error {
     SchemaTooNew { found: i64, supported: i64 },
     #[error("unknown sync id {0}")]
     UnknownSync(i64),
+    #[error("no photo with key {0}")]
+    UnknownAsset(String),
+    #[error("no person with id {0}")]
+    UnknownPerson(i64),
+    #[error("no face with id {0}")]
+    UnknownFace(i64),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

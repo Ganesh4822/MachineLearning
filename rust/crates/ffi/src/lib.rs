@@ -3,9 +3,11 @@
 //! UniFFI generates the Kotlin side from the `#[uniffi::export]` items here.
 //! Keep this layer thin: convert types, take locks, and call `gallery-core`.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use gallery_core as core;
+use gallery_faces::{FaceEngine, RgbaImage};
 
 uniffi::setup_scaffolding!();
 
@@ -18,6 +20,14 @@ pub enum GalleryError {
     Database { message: String },
     #[error("file: {message}")]
     Io { message: String },
+    #[error("faces: {message}")]
+    Face { message: String },
+}
+
+impl From<gallery_faces::FaceError> for GalleryError {
+    fn from(e: gallery_faces::FaceError) -> Self {
+        GalleryError::Face { message: e.to_string() }
+    }
 }
 
 impl From<core::Error> for GalleryError {
@@ -119,6 +129,95 @@ pub struct DuplicateGroup {
     pub members: Vec<DuplicateMember>,
 }
 
+/// A photo that still needs its faces found.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FaceJob {
+    pub key: String,
+    pub uri: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FaceStats {
+    pub photos: u64,
+    pub photos_scanned: u64,
+    pub photos_failed: u64,
+    pub faces: u64,
+    pub people: u64,
+    pub unassigned_faces: u64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ClusterStats {
+    pub attached: u64,
+    pub new_people: u64,
+    pub new_people_faces: u64,
+    pub unassigned: u64,
+    pub people: u64,
+}
+
+/// A face and the photo it is on. Position and size are fractions (0..1)
+/// of the photo, upright (EXIF orientation applied).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FaceRef {
+    pub face_id: i64,
+    pub asset_key: String,
+    pub asset_uri: String,
+    pub asset_modified_at_ms: i64,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub quality: f32,
+}
+
+impl From<core::FaceRef> for FaceRef {
+    fn from(f: core::FaceRef) -> Self {
+        FaceRef {
+            face_id: f.face_id,
+            asset_key: f.asset_key,
+            asset_uri: f.asset_uri,
+            asset_modified_at_ms: f.asset_modified_at_ms,
+            x: f.x,
+            y: f.y,
+            w: f.w,
+            h: f.h,
+            quality: f.quality,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PersonSummary {
+    pub id: i64,
+    pub name: Option<String>,
+    pub hidden: bool,
+    pub face_count: u64,
+    pub photo_count: u64,
+    pub cover: Option<FaceRef>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AssetFace {
+    pub face: FaceRef,
+    pub person_id: Option<i64>,
+    pub person_name: Option<String>,
+}
+
+/// Where a model file lives: an open file descriptor and the byte range in
+/// it (on Android, an uncompressed asset inside the APK).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ModelFile {
+    pub fd: i32,
+    pub offset: u64,
+    pub length: u64,
+}
+
+/// Identifies the face models; faces from different models are never mixed.
+#[uniffi::export]
+pub fn face_model_id() -> String {
+    gallery_faces::MODEL_ID.to_string()
+}
+
 /// Version of the Rust core, shown in the app so you can see Rust is running.
 #[uniffi::export]
 pub fn core_version() -> String {
@@ -129,6 +228,7 @@ pub fn core_version() -> String {
 #[derive(uniffi::Object)]
 pub struct GalleryCore {
     lib: Mutex<core::Library>,
+    faces: RwLock<Option<Arc<FaceEngine>>>,
 }
 
 impl GalleryCore {
@@ -137,6 +237,14 @@ impl GalleryCore {
         // (SQLite transactions roll back), so keep going.
         self.lib.lock().unwrap_or_else(|p| p.into_inner())
     }
+
+    fn face_engine(&self) -> Result<Arc<FaceEngine>> {
+        self.faces
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .ok_or_else(|| GalleryError::Face { message: "face models are not loaded".into() })
+    }
 }
 
 #[uniffi::export]
@@ -144,7 +252,10 @@ impl GalleryCore {
     /// Open (or create) the library database at `db_path`.
     #[uniffi::constructor]
     pub fn open(db_path: String) -> Result<Arc<Self>> {
-        Ok(Arc::new(GalleryCore { lib: Mutex::new(core::Library::open(db_path)?) }))
+        Ok(Arc::new(GalleryCore {
+            lib: Mutex::new(core::Library::open(db_path)?),
+            faces: RwLock::new(None),
+        }))
     }
 
     pub fn begin_sync(&self) -> Result<i64> {
@@ -234,6 +345,191 @@ impl GalleryCore {
             })
             .collect())
     }
+
+    // ---- Faces and people -------------------------------------------------
+
+    /// Load the detector (YuNet) and recogniser (SFace) ONNX files. Takes a
+    /// second or two; call once, off the main thread.
+    pub fn load_face_models(&self, detector_path: String, embedder_path: String) -> Result<()> {
+        let engine = FaceEngine::load(Path::new(&detector_path), Path::new(&embedder_path))?;
+        *self.faces.write().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(engine));
+        Ok(())
+    }
+
+    /// Load the models from file descriptor ranges (Android: APK assets,
+    /// read in place). Takes ownership of both descriptors and closes them.
+    pub fn load_face_models_from_fds(&self, detector: ModelFile, embedder: ModelFile) -> Result<()> {
+        let mut det = fd_range_reader(detector)?;
+        let mut emb = fd_range_reader(embedder)?;
+        let engine = FaceEngine::load_from_readers(&mut det, &mut emb)?;
+        *self.faces.write().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(engine));
+        Ok(())
+    }
+
+    pub fn face_models_loaded(&self) -> bool {
+        self.faces.read().unwrap_or_else(|p| p.into_inner()).is_some()
+    }
+
+    /// Photos still to scan for faces, newest first.
+    pub fn pending_face_jobs(&self, limit: u32) -> Result<Vec<FaceJob>> {
+        Ok(self
+            .lib()
+            .pending_face_jobs(gallery_faces::MODEL_ID, limit)?
+            .into_iter()
+            .map(|j| FaceJob { key: j.key, uri: j.uri })
+            .collect())
+    }
+
+    /// Find, align and describe the faces in one decoded photo, and store
+    /// them. `rgba` is the upright photo (any size; around 1000-2000 px on
+    /// the long side works well), 4 bytes per pixel. Returns the number of
+    /// faces stored. The heavy work runs without holding the database lock.
+    pub fn analyze_faces(&self, key: String, rgba: Vec<u8>, width: u32, height: u32) -> Result<u32> {
+        let engine = self.face_engine()?;
+        let faces = match RgbaImage::new(width, height, &rgba).and_then(|img| engine.analyze(&img)) {
+            Ok(f) => f,
+            Err(e) => {
+                self.lib().mark_faces_failed(&key)?;
+                return Err(e.into());
+            }
+        };
+        let stored = to_stored_faces(faces, width, height);
+        self.lib().store_faces(&key, gallery_faces::MODEL_ID, &stored)?;
+        Ok(stored.len() as u32)
+    }
+
+    /// The photo could not be decoded; skip it until it changes.
+    pub fn mark_faces_failed(&self, key: String) -> Result<()> {
+        Ok(self.lib().mark_faces_failed(&key)?)
+    }
+
+    /// Group faces without a person into people (see gallery-core).
+    pub fn cluster_faces(&self) -> Result<ClusterStats> {
+        let s = self.lib().cluster_faces(gallery_faces::MODEL_ID, &core::ClusterParams::default())?;
+        Ok(ClusterStats {
+            attached: s.attached,
+            new_people: s.new_people,
+            new_people_faces: s.new_people_faces,
+            unassigned: s.unassigned,
+            people: s.people,
+        })
+    }
+
+    pub fn face_stats(&self) -> Result<FaceStats> {
+        let s = self.lib().face_stats(gallery_faces::MODEL_ID)?;
+        Ok(FaceStats {
+            photos: s.photos,
+            photos_scanned: s.photos_scanned,
+            photos_failed: s.photos_failed,
+            faces: s.faces,
+            people: s.people,
+            unassigned_faces: s.unassigned_faces,
+        })
+    }
+
+    /// People with at least one face, most photographed first.
+    pub fn people(&self, include_hidden: bool) -> Result<Vec<PersonSummary>> {
+        Ok(self
+            .lib()
+            .people(include_hidden)?
+            .into_iter()
+            .map(|p| PersonSummary {
+                id: p.id,
+                name: p.name,
+                hidden: p.hidden,
+                face_count: p.face_count,
+                photo_count: p.photo_count,
+                cover: p.cover.map(Into::into),
+            })
+            .collect())
+    }
+
+    /// Keys of the photos a person is in, newest first.
+    pub fn person_media_keys(&self, person_id: i64) -> Result<Vec<String>> {
+        Ok(self.lib().person_asset_keys(person_id)?)
+    }
+
+    /// A person's faces, best first.
+    pub fn person_faces(&self, person_id: i64) -> Result<Vec<FaceRef>> {
+        Ok(self.lib().person_faces(person_id)?.into_iter().map(Into::into).collect())
+    }
+
+    /// Faces on one photo, left to right, with names.
+    pub fn asset_faces(&self, key: String) -> Result<Vec<AssetFace>> {
+        Ok(self
+            .lib()
+            .asset_faces(&key)?
+            .into_iter()
+            .map(|a| AssetFace { face: a.face.into(), person_id: a.person_id, person_name: a.person_name })
+            .collect())
+    }
+
+    /// Set a name, or clear it with None or an empty string.
+    pub fn rename_person(&self, person_id: i64, name: Option<String>) -> Result<()> {
+        Ok(self.lib().rename_person(person_id, name.as_deref())?)
+    }
+
+    pub fn set_person_hidden(&self, person_id: i64, hidden: bool) -> Result<()> {
+        Ok(self.lib().set_person_hidden(person_id, hidden)?)
+    }
+
+    /// Move all of `other`'s faces into `keep`.
+    pub fn merge_people(&self, keep: i64, other: i64) -> Result<()> {
+        Ok(self.lib().merge_people(keep, other)?)
+    }
+
+    /// "Not this person".
+    pub fn remove_face_from_person(&self, face_id: i64) -> Result<()> {
+        Ok(self.lib().remove_face_from_person(face_id)?)
+    }
+
+    /// "This is ...": put a face into a person by hand.
+    pub fn assign_face(&self, face_id: i64, person_id: i64) -> Result<()> {
+        Ok(self.lib().assign_face(face_id, person_id)?)
+    }
+}
+
+/// Convert engine output (pixels) to stored faces (fractions of the photo,
+/// boxes clipped to the photo).
+fn to_stored_faces(faces: Vec<gallery_faces::Face>, width: u32, height: u32) -> Vec<core::NewFace> {
+    let (w, h) = (width as f32, height as f32);
+    faces
+        .into_iter()
+        .map(|f| {
+            let b = f.detection.bbox;
+            let (x0, y0) = ((b.x / w).clamp(0.0, 1.0), (b.y / h).clamp(0.0, 1.0));
+            let (x1, y1) = (((b.x + b.w) / w).clamp(0.0, 1.0), ((b.y + b.h) / h).clamp(0.0, 1.0));
+            core::NewFace {
+                x: x0,
+                y: y0,
+                w: x1 - x0,
+                h: y1 - y0,
+                landmarks: f.detection.landmarks.map(|[lx, ly]| [lx / w, ly / h]),
+                score: f.detection.score,
+                quality: f.quality,
+                embedding: f.embedding,
+            }
+        })
+        .collect()
+}
+
+/// A buffered reader over `length` bytes starting at `offset` of an owned fd.
+#[cfg(unix)]
+fn fd_range_reader(m: ModelFile) -> Result<impl std::io::Read> {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::os::fd::{FromRawFd, OwnedFd};
+    if m.fd < 0 {
+        return Err(GalleryError::Io { message: "invalid file descriptor".into() });
+    }
+    // SAFETY: the caller hands over ownership of an open descriptor.
+    let mut file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(m.fd) });
+    file.seek(SeekFrom::Start(m.offset)).map_err(|e| GalleryError::Io { message: e.to_string() })?;
+    Ok(std::io::BufReader::with_capacity(1 << 20, file.take(m.length)))
+}
+
+#[cfg(not(unix))]
+fn fd_range_reader(_m: ModelFile) -> Result<std::io::Empty> {
+    Err(GalleryError::Io { message: "file descriptors are only supported on Unix/Android".into() })
 }
 
 #[cfg(unix)]
@@ -301,6 +597,77 @@ mod tests {
         assert_eq!(groups[0].members.len(), 2);
         assert_eq!(groups[0].wasted_bytes, 15);
         assert_eq!(core.stats().unwrap().duplicate_wasted_bytes, 15);
+    }
+
+    #[test]
+    fn faces_are_stored_as_clipped_fractions() {
+        let face = gallery_faces::Face {
+            detection: gallery_faces::Detection {
+                bbox: gallery_faces::FaceBox { x: -10.0, y: 50.0, w: 110.0, h: 100.0 },
+                landmarks: [[20.0, 80.0], [60.0, 80.0], [40.0, 100.0], [25.0, 120.0], [55.0, 120.0]],
+                score: 0.9,
+            },
+            embedding: vec![1.0; 128],
+            sharpness: 300.0,
+            quality: 0.8,
+        };
+        let stored = to_stored_faces(vec![face], 200, 400);
+        let f = &stored[0];
+        assert_eq!((f.x, f.y), (0.0, 0.125)); // clipped at the left edge
+        assert!((f.w - 0.5).abs() < 1e-6 && (f.h - 0.25).abs() < 1e-6);
+        assert_eq!(f.landmarks[0], [0.1, 0.2]);
+        assert_eq!(f.quality, 0.8);
+    }
+
+    /// Pack both models into one file at odd offsets (like assets inside an
+    /// APK) and load them from descriptor ranges. Skipped when the models
+    /// have not been downloaded.
+    #[test]
+    fn loads_models_from_descriptor_ranges() {
+        let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../models");
+        let (Ok(det), Ok(emb)) = (
+            std::fs::read(models.join("face_detection_yunet_2026may.onnx")),
+            std::fs::read(models.join("face_recognition_sface_2021dec.onnx")),
+        ) else {
+            eprintln!("models not downloaded; skipping");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("pack.bin");
+        let mut bytes = vec![7u8; 123];
+        let det_off = bytes.len() as u64;
+        bytes.extend_from_slice(&det);
+        bytes.extend_from_slice(&[9u8; 77]);
+        let emb_off = bytes.len() as u64;
+        bytes.extend_from_slice(&emb);
+        bytes.extend_from_slice(&[1u8; 50]);
+        std::fs::write(&pack, &bytes).unwrap();
+        let open = || std::fs::File::open(&pack).unwrap().into_raw_fd();
+
+        let core = GalleryCore::open(dir.path().join("lib.db").display().to_string()).unwrap();
+        core.load_face_models_from_fds(
+            ModelFile { fd: open(), offset: det_off, length: det.len() as u64 },
+            ModelFile { fd: open(), offset: emb_off, length: emb.len() as u64 },
+        )
+        .unwrap();
+        assert!(core.face_models_loaded());
+        // A blank image has no faces, but the models must run on it.
+        let sync = core.begin_sync().unwrap();
+        core.apply_batch(sync, vec![item("1", "blank", 1)]).unwrap();
+        assert_eq!(core.analyze_faces("1".into(), vec![128; 64 * 48 * 4], 64, 48).unwrap(), 0);
+        assert_eq!(core.face_stats().unwrap().photos_scanned, 1);
+    }
+
+    #[test]
+    fn analyzing_without_models_is_a_clear_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = GalleryCore::open(dir.path().join("lib.db").display().to_string()).unwrap();
+        assert!(!core.face_models_loaded());
+        let err = core.analyze_faces("1".into(), vec![0; 16], 2, 2).unwrap_err();
+        assert!(err.to_string().contains("not loaded"), "{err}");
+        assert_eq!(core.face_stats().unwrap().faces, 0);
+        assert!(core.people(false).unwrap().is_empty());
+        assert_eq!(core.cluster_faces().unwrap().people, 0);
     }
 
     #[test]

@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 gallery-core = { version = "0.1.0", path = "../core" }
+gallery-faces = { version = "0.1.0", path = "../faces" }
 thiserror = "2.0.21"
 uniffi = "0.33.0"
 

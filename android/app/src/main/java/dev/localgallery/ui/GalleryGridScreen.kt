@@ -55,7 +55,6 @@ import java.time.LocalDate
 fun GalleryGridScreen(
     state: GalleryUiState,
     onOpen: (index: Int) -> Unit,
-    onDuplicates: () -> Unit,
     onAllowAll: () -> Unit,
 ) {
     var columns by rememberSaveable { mutableIntStateOf(4) }
@@ -77,7 +76,6 @@ fun GalleryGridScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = onDuplicates) { Text("Duplicates") }
                     TextButton(onClick = { columns = if (columns >= 6) 3 else columns + 1 }) {
                         Text("$columns cols")
                     }
@@ -149,7 +147,7 @@ private fun MediaGrid(
 }
 
 @Composable
-private fun MediaTile(media: GalleryMedia, onClick: () -> Unit) {
+internal fun MediaTile(media: GalleryMedia, onClick: () -> Unit) {
     Box(
         Modifier
             .aspectRatio(1f)

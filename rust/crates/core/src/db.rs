@@ -8,7 +8,7 @@ use crate::model::{
     DuplicateGroup, DuplicateMember, HashJob, LibraryStats, MediaItem, MediaKind, SyncStats,
 };
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE meta (
@@ -38,6 +38,38 @@ CREATE INDEX idx_assets_taken ON assets(taken_at_ms);
 CREATE INDEX idx_assets_seen  ON assets(seen_sync);
 ";
 
+/// Faces and people.
+const SCHEMA_V2: &str = "
+ALTER TABLE assets ADD COLUMN faces_model TEXT;                     -- model the faces were found with; NULL = not scanned
+ALTER TABLE assets ADD COLUMN faces_failed INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE persons (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT,
+    hidden        INTEGER NOT NULL DEFAULT 0,
+    cover_face_id INTEGER,
+    created_at_ms INTEGER NOT NULL
+);
+CREATE TABLE faces (
+    id        INTEGER PRIMARY KEY,
+    asset_id  INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,  -- fractions of the image
+    landmarks BLOB NOT NULL,                  -- 10 x f32 LE, fractions of the image
+    score     REAL NOT NULL,
+    quality   REAL NOT NULL,
+    embedding BLOB NOT NULL,                  -- f32 LE, L2-normalised
+    model     TEXT NOT NULL,
+    person_id INTEGER REFERENCES persons(id) ON DELETE SET NULL,
+    by_user   INTEGER NOT NULL DEFAULT 0      -- 1 = placed by the user, never moved automatically
+);
+CREATE INDEX idx_faces_asset  ON faces(asset_id);
+CREATE INDEX idx_faces_person ON faces(person_id);
+CREATE TABLE face_rejections (                -- the user said: this face is not this person
+    face_id   INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+    PRIMARY KEY (face_id, person_id)
+);
+";
+
 /// The gallery's own database. It mirrors what the phone's media store
 /// reports and adds what the app computes (hashes now; faces and Defuse
 /// records later).
@@ -48,7 +80,7 @@ CREATE INDEX idx_assets_seen  ON assets(seen_sync);
 ///    any number of batches.
 /// 3. `finish_sync(id)` removes items that were not seen in this sync.
 pub struct Library {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Library {
@@ -80,6 +112,12 @@ impl Library {
             tx.execute_batch(SCHEMA_V1)?;
             tx.execute("INSERT INTO meta(key, value) VALUES ('last_sync_id', 0)", [])?;
             tx.pragma_update(None, "user_version", 1)?;
+            tx.commit()?;
+        }
+        if version < 2 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V2)?;
+            tx.pragma_update(None, "user_version", 2)?;
             tx.commit()?;
         }
         Ok(())
@@ -126,8 +164,14 @@ impl Library {
                     height = ?7, taken_at_ms = ?8, modified_at_ms = ?9, duration_ms = ?10,
                     album = ?11, favorite = ?12, seen_sync = ?13,
                     content_hash = CASE WHEN ?14 THEN NULL ELSE content_hash END,
-                    hash_failed  = CASE WHEN ?14 THEN 0 ELSE hash_failed END
+                    hash_failed  = CASE WHEN ?14 THEN 0 ELSE hash_failed END,
+                    faces_model  = CASE WHEN ?14 THEN NULL ELSE faces_model END,
+                    faces_failed = CASE WHEN ?14 THEN 0 ELSE faces_failed END
                  WHERE key = ?1",
+            )?;
+            // An edited photo gets its faces found again.
+            let mut drop_faces = tx.prepare_cached(
+                "DELETE FROM faces WHERE asset_id = (SELECT id FROM assets WHERE key = ?1)",
             )?;
             for it in items {
                 let existing: Option<(i64, i64)> = find
@@ -160,6 +204,7 @@ impl Library {
                         p.push(&changed);
                         update.execute(p.as_slice())?;
                         if changed {
+                            drop_faces.execute([&it.key])?;
                             stats.changed += 1;
                         } else {
                             stats.unchanged += 1;
@@ -441,6 +486,38 @@ mod tests {
         assert_eq!(st.duplicate_groups, 2);
         assert_eq!(st.duplicate_wasted_bytes, 207);
         assert_eq!(st.hashed, 6);
+    }
+
+    #[test]
+    fn upgrades_a_version_1_library_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute("INSERT INTO meta(key, value) VALUES ('last_sync_id', 3)", []).unwrap();
+            conn.execute(
+                "INSERT INTO assets (key, uri, kind, size_bytes, modified_at_ms, seen_sync, content_hash)
+                 VALUES ('1', 'content://x/1', 0, 10, 1, 3, x'00')",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let lib = Library::open(&path).unwrap();
+        let version: i64 = lib.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(lib.stats().unwrap().total, 1);
+        assert_eq!(lib.pending_face_jobs("m", 10).unwrap().len(), 1);
+        assert_eq!(lib.face_stats("m").unwrap().faces, 0);
+    }
+
+    #[test]
+    fn refuses_a_newer_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("future.db");
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
+        assert!(matches!(Library::open(&path), Err(Error::SchemaTooNew { found: 99, .. })));
     }
 
     #[test]

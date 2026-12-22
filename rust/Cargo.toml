@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/ffi", "cli", "uniffi-bindgen"]
+members = ["crates/core", "crates/ffi", "cli", "uniffi-bindgen", "crates/faces"]
 
 [profile.release]
 lto = true

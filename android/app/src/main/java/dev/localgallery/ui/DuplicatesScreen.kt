@@ -54,7 +54,7 @@ fun DuplicatesScreen(
     coreAvailable: Boolean,
     onScan: () -> Unit,
     onTrash: (List<Uri>) -> Unit,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     Scaffold(
@@ -62,8 +62,10 @@ fun DuplicatesScreen(
             TopAppBar(
                 title = { Text("Duplicates") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
                     }
                 },
             )

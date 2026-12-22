@@ -1,0 +1,11 @@
+[package]
+name = "gallery-faces"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+thiserror = "2.0.21"
+tract-onnx = "0.23.12"
+
+[dev-dependencies]
+image = "0.25.10"

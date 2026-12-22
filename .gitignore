@@ -15,3 +15,7 @@ android/app/src/main/jniLibs/
 .idea/
 .DS_Store
 captures/
+
+# Face models are downloaded by the build (see models/README.md)
+models/*.onnx
+models/*.part
