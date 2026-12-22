@@ -9,7 +9,10 @@ use gallery_core as core;
 
 uniffi::setup_scaffolding!();
 
+/// Errors reach Kotlin as `GalleryException.Database` / `.Io`, with the
+/// Display text below as the exception message ("flat" error).
 #[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum GalleryError {
     #[error("database: {message}")]
     Database { message: String },
