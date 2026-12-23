@@ -36,7 +36,7 @@ import dev.localgallery.GalleryViewModel
 import dev.localgallery.media.MediaAccess
 import dev.localgallery.media.MediaPermissions
 
-private enum class Tab(val label: String, val icon: ImageVector) {
+internal enum class Tab(val label: String, val icon: ImageVector) {
     PHOTOS("Photos", Icons.Filled.Home),
     PEOPLE("People", Icons.Filled.Face),
     CLEAN_UP("Clean up", Icons.Filled.Delete),
@@ -114,14 +114,43 @@ fun GalleryRoot(viewModel: GalleryViewModel) {
         return
     }
 
+    TabsScaffold(selected = Tab.entries[tab], onSelect = { tab = it.ordinal }) {
+        when (Tab.entries[tab]) {
+            Tab.PHOTOS -> GalleryGridScreen(
+                state = state,
+                onOpen = { index ->
+                    viewerSource = VIEWER_ALL
+                    viewerIndex = index
+                },
+                onAllowAll = { permissionLauncher.launch(MediaPermissions.toRequest()) },
+            )
+            Tab.PEOPLE -> PeopleScreen(
+                state = state,
+                onOpenPerson = { personId = it },
+                onScan = viewModel::startFaceScan,
+                onStop = viewModel::stopFaceScan,
+            )
+            Tab.CLEAN_UP -> DuplicatesScreen(
+                state = state.duplicates,
+                coreAvailable = state.stats != null,
+                onScan = viewModel::scanDuplicates,
+                onTrash = moveToTrash,
+            )
+        }
+    }
+}
+
+/** The bottom navigation bar around the tab screens. */
+@Composable
+internal fun TabsScaffold(selected: Tab, onSelect: (Tab) -> Unit, content: @Composable () -> Unit) {
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
             NavigationBar {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
-                        selected = tab == t.ordinal,
-                        onClick = { tab = t.ordinal },
+                        selected = selected == t,
+                        onClick = { onSelect(t) },
                         icon = { Icon(t.icon, contentDescription = null) },
                         label = { Text(t.label) },
                     )
@@ -132,29 +161,6 @@ fun GalleryRoot(viewModel: GalleryViewModel) {
         // The tab screens have their own top bars; tell them the bottom
         // system inset is already taken care of by the navigation bar.
         val bottom = PaddingValues(bottom = padding.calculateBottomPadding())
-        Box(Modifier.padding(bottom).consumeWindowInsets(bottom)) {
-            when (Tab.entries[tab]) {
-                Tab.PHOTOS -> GalleryGridScreen(
-                    state = state,
-                    onOpen = { index ->
-                        viewerSource = VIEWER_ALL
-                        viewerIndex = index
-                    },
-                    onAllowAll = { permissionLauncher.launch(MediaPermissions.toRequest()) },
-                )
-                Tab.PEOPLE -> PeopleScreen(
-                    state = state,
-                    onOpenPerson = { personId = it },
-                    onScan = viewModel::startFaceScan,
-                    onStop = viewModel::stopFaceScan,
-                )
-                Tab.CLEAN_UP -> DuplicatesScreen(
-                    state = state.duplicates,
-                    coreAvailable = state.stats != null,
-                    onScan = viewModel::scanDuplicates,
-                    onTrash = moveToTrash,
-                )
-            }
-        }
+        Box(Modifier.padding(bottom).consumeWindowInsets(bottom)) { content() }
     }
 }

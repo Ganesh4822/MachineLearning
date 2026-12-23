@@ -11,6 +11,8 @@ coil = "3.7.0"
 telephoto = "0.19.0"
 jna = "5.19.1"
 work = "2.12.0"
+screenshot = "0.0.1-alpha16"
+screenshotValidation = "0.0.1-alpha18"
 junit = "4.13.2"
 
 [libraries]
@@ -31,8 +33,10 @@ coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" 
 telephoto-zoomable-image-coil3 = { module = "me.saket.telephoto:zoomable-image-coil3", version.ref = "telephoto" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
+screenshot-validation-api = { module = "com.android.tools.screenshot:screenshot-validation-api", version.ref = "screenshotValidation" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+screenshot = { id = "com.android.compose.screenshot", version.ref = "screenshot" }

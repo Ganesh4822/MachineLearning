@@ -22,7 +22,11 @@ import dev.localgallery.media.FaceCrop
 
 fun FaceRef.toCrop() = FaceCrop(Uri.parse(assetUri), assetModifiedAtMs, x, y, w, h)
 
-/** A face cut out of its photo; a placeholder when there is none. */
+/**
+ * A face cut out of its photo; a placeholder when there is none. `size` is
+ * the default size; a size or fill in `modifier` wins, and the picture
+ * always fills the whole shape.
+ */
 @Composable
 fun FaceAvatar(face: FaceRef?, size: Dp, modifier: Modifier = Modifier, shape: Shape = CircleShape) {
     Box(
@@ -39,7 +43,7 @@ fun FaceAvatar(face: FaceRef?, size: Dp, modifier: Modifier = Modifier, shape: S
                 model = face.toCrop(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(size),
+                modifier = Modifier.matchParentSize(),
             )
         }
     }

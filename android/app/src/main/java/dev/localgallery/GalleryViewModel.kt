@@ -24,6 +24,7 @@ import dev.localgallery.media.GalleryMedia
 import dev.localgallery.media.MediaAccess
 import dev.localgallery.media.MediaPermissions
 import dev.localgallery.media.MediaStoreSource
+import dev.localgallery.ui.formatCount
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -335,7 +336,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun statusLine(s: LibraryStats): String {
         val hashed = if (s.total > 0u) " · ${(s.hashed * 100u / s.total)}% checked" else ""
-        return "${coreVersion()} · ${s.total} items$hashed"
+        return "${coreVersion()} · ${formatCount(s.total)} items$hashed"
     }
 
     private fun sectionsOf(items: List<GalleryMedia>): List<DaySection> {

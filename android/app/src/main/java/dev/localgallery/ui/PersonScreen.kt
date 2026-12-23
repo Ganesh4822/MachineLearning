@@ -68,13 +68,15 @@ fun PersonScreen(
     onMerge: (keep: Long, other: Long) -> Unit,
     onRemoveFaces: (faceIds: List<Long>) -> Unit,
     onSetHidden: (id: Long, hidden: Boolean) -> Unit,
+    startInReview: Boolean = false,
+    initialSelection: Set<Long> = emptySet(),
 ) {
     // All faces removed from an unnamed person: it no longer exists.
     LaunchedEffect(state.personGone) { if (state.personGone) onBack() }
 
     val detail = state.personDetail
-    var reviewing by rememberSaveable { mutableStateOf(false) }
-    var selected by remember { mutableStateOf(setOf<Long>()) }
+    var reviewing by rememberSaveable { mutableStateOf(startInReview) }
+    var selected by remember { mutableStateOf(initialSelection) }
     var menuOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var merging by remember { mutableStateOf(false) }
@@ -95,7 +97,7 @@ fun PersonScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                if (reviewing) "Tap faces that aren't $displayName" else "${detail.media.size} photos",
+                                if (reviewing) "Tap faces that aren't $displayName" else "${formatCount(detail.media.size)} photos",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -290,7 +292,7 @@ private fun MergeDialog(
                                 Spacer(Modifier.width(12.dp))
                                 Column {
                                     Text(other.name ?: "No name", style = MaterialTheme.typography.bodyLarge)
-                                    Text("${other.photoCount} photos", style = MaterialTheme.typography.labelSmall)
+                                    Text("${formatCount(other.photoCount)} photos", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -303,7 +305,7 @@ private fun MergeDialog(
                     FaceAvatar(pick.cover, size = 56.dp)
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Their ${pick.photoCount} photos will be combined" +
+                        "Their ${formatCount(pick.photoCount)} photos will be combined" +
                             ((person.name ?: pick.name)?.let { " under \"$it\"." } ?: "."),
                         style = MaterialTheme.typography.bodyMedium,
                     )

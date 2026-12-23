@@ -4,6 +4,7 @@ import java.security.MessageDigest
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.screenshot)
 }
 
 // Rust core locations (used by the android block and the tasks below).
@@ -59,6 +60,10 @@ android {
 
     buildFeatures { compose = true }
 
+    // Screens drawn on the computer with sample data, no phone needed:
+    // ./gradlew updateDebugScreenshotTest (images in src/screenshotTestDebug).
+    experimentalProperties["android.experimental.enableScreenshotTest"] = true
+
     sourceSets {
         getByName("main") {
             kotlin.directories.add(uniffiOutDir.path)
@@ -94,6 +99,9 @@ dependencies {
     // JNA loads the Rust library for the UniFFI bindings. The AAR variant
     // carries JNA's own native parts for Android.
     implementation(libs.jna) { artifact { type = "aar" } }
+
+    screenshotTestImplementation(libs.screenshot.validation.api)
+    screenshotTestImplementation(libs.compose.ui.tooling)
 
     // Unit tests run the Rust core on the computer through the same bindings.
     testImplementation(libs.junit)

@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -75,6 +76,14 @@ fun ViewerScreen(
                     media = media,
                     isCurrent = pagerState.currentPage == page,
                     onControlsVisible = { chromeVisible = it },
+                )
+            } else if (LocalInspectionMode.current) {
+                // Previews and screenshots: the zoomable image can't load there.
+                AsyncImage(
+                    model = media.thumb,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 ZoomableAsyncImage(

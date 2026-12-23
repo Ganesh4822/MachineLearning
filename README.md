@@ -19,6 +19,18 @@ On a small set of public test photos (21 photos of 5 people), every face in the 
 
 Speed on a desktop CPU (one core): about 140 ms per photo, of which 90 ms is finding faces and about 30 ms per face is recognising it. Phones will be slower; the first scan of a big library is a job for the charger overnight.
 
+## Screens
+
+![The app's screens](docs/screens.png)
+
+These are the app's real screens, drawn on a computer with sample data and made-up pictures, with no phone or emulator. They come from `android/app/src/screenshotTest` (Google's Compose screenshot testing, the same renderer as Android Studio's previews). After changing the UI, redraw them with:
+
+```bash
+cd android && ./gradlew updateDebugScreenshotTest
+```
+
+`./gradlew validateDebugScreenshotTest` checks that the screens still match the saved images in `android/app/src/screenshotTestDebug/reference/`. `tools/screens_overview.py` builds the overview above from them. These images show layout only; they don't test photo access, the phone's real gallery or speed.
+
 ## Layout
 
 ```
@@ -30,6 +42,8 @@ rust/                 Rust workspace
   uniffi-bindgen/     generates the Kotlin bindings
 android/              Android app (Kotlin + Jetpack Compose)
 models/               face model licences and checksums (the models are downloaded by the build)
+docs/                 screen overview image
+tools/                small helper scripts
 ```
 
 ## One-time setup on your computer

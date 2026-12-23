@@ -5,6 +5,7 @@ import android.text.format.Formatter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.text.NumberFormat
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -30,3 +31,10 @@ fun formatDuration(ms: Long): String {
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
+
+/** 4391 -> "4,391" (or the local style, e.g. "4.391"). */
+fun formatCount(n: Long): String = NumberFormat.getIntegerInstance().format(n)
+
+fun formatCount(n: ULong): String = formatCount(n.toLong())
+
+fun formatCount(n: Int): String = formatCount(n.toLong())

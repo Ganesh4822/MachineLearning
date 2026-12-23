@@ -96,7 +96,7 @@ fun DuplicatesScreen(
                         val fraction = if (state.total > 0) state.done.toFloat() / state.total else 0f
                         LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
-                        Text("Checked ${state.done} of ${state.total} files")
+                        Text("Checked ${formatCount(state.done)} of ${formatCount(state.total)} files")
                     }
                 }
                 else -> item {
@@ -117,7 +117,7 @@ fun DuplicatesScreen(
                     item {
                         Column {
                             Text(
-                                "${groups.size} groups · ${formatBytes(context, wasted)} can be freed",
+                                "${formatCount(groups.size)} groups · ${formatBytes(context, wasted)} can be freed",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
@@ -127,7 +127,7 @@ fun DuplicatesScreen(
                             Spacer(Modifier.height(8.dp))
                             val batch = extra.take(TRASH_BATCH)
                             Button(onClick = { onTrash(batch.map { Uri.parse(it.uri) }) }) {
-                                Text("Move ${batch.size} extra copies to trash")
+                                Text("Move ${formatCount(batch.size)} extra copies to trash")
                             }
                             if (extra.size > TRASH_BATCH) {
                                 Text(

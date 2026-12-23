@@ -94,12 +94,23 @@ private fun ScanCard(stats: FaceStats?, scan: FaceScanState, onScan: () -> Unit,
         Column(Modifier.padding(16.dp)) {
             if (stats != null) {
                 val pending = pendingPhotos(stats.photos, stats.photosScanned, stats.photosFailed)
-                Text(
-                    "${stats.people} people in ${stats.photosScanned} of ${stats.photos} photos",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                if (stats.photosScanned == 0uL && !scan.running) {
+                    Text("Find the people in your photos", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "The app looks for faces in your photos and groups them by person. " +
+                            "Then you can name people and see all the photos they're in.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    Text(
+                        "${formatCount(stats.people)} people in ${formatCount(stats.photosScanned)} " +
+                            "of ${formatCount(stats.photos)} photos",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
                 if (stats.photosFailed > 0u) {
-                    Text("${stats.photosFailed} photos couldn't be read.", style = MaterialTheme.typography.bodySmall)
+                    Text("${formatCount(stats.photosFailed)} photos couldn't be read.", style = MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(10.dp))
                 when {
@@ -109,14 +120,14 @@ private fun ScanCard(stats: FaceStats?, scan: FaceScanState, onScan: () -> Unit,
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "Looking for faces… ${scan.done} of ${scan.total}",
+                                "Looking for faces… ${formatCount(scan.done)} of ${formatCount(scan.total)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f),
                             )
                             OutlinedButton(onClick = onStop) { Text("Pause") }
                         }
                     }
-                    pending > 0 -> Button(onClick = onScan) { Text("Scan $pending photos now") }
+                    pending > 0 -> Button(onClick = onScan) { Text("Scan ${formatCount(pending)} photos now") }
                     else -> Text("All photos have been scanned.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -153,7 +164,7 @@ private fun PersonTile(person: PersonSummary, onClick: () -> Unit) {
             textAlign = TextAlign.Center,
         )
         Text(
-            "${person.photoCount} photos" + if (person.hidden) " · hidden" else "",
+            "${formatCount(person.photoCount)} photos" + if (person.hidden) " · hidden" else "",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
