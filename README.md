@@ -42,9 +42,11 @@ rust/                 Rust workspace
   uniffi-bindgen/     generates the Kotlin bindings
 android/              Android app (Kotlin + Jetpack Compose)
 models/               face model licences and checksums (the models are downloaded by the build)
-docs/                 screen overview image
+docs/                 architecture notes and the screen overview image
 tools/                small helper scripts
 ```
+
+What each part does and where every feature lives: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## One-time setup on your computer
 
