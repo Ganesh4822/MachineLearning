@@ -196,6 +196,34 @@ pub struct PersonSummary {
     pub cover: Option<FaceRef>,
 }
 
+impl From<core::PersonSummary> for PersonSummary {
+    fn from(p: core::PersonSummary) -> Self {
+        PersonSummary {
+            id: p.id,
+            name: p.name,
+            hidden: p.hidden,
+            face_count: p.face_count,
+            photo_count: p.photo_count,
+            cover: p.cover.map(Into::into),
+        }
+    }
+}
+
+/// "Who is this?": a person a face may belong to, and how well it matches.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PersonMatch {
+    pub person: PersonSummary,
+    pub score: f32,
+}
+
+/// "Same person?": two people who probably are one.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MergeSuggestion {
+    pub a: PersonSummary,
+    pub b: PersonSummary,
+    pub score: f32,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AssetFace {
     pub face: FaceRef,
@@ -433,14 +461,7 @@ impl GalleryCore {
             .lib()
             .people(include_hidden)?
             .into_iter()
-            .map(|p| PersonSummary {
-                id: p.id,
-                name: p.name,
-                hidden: p.hidden,
-                face_count: p.face_count,
-                photo_count: p.photo_count,
-                cover: p.cover.map(Into::into),
-            })
+            .map(Into::into)
             .collect())
     }
 
@@ -486,6 +507,41 @@ impl GalleryCore {
     /// "This is ...": put a face into a person by hand.
     pub fn assign_face(&self, face_id: i64, person_id: i64) -> Result<()> {
         Ok(self.lib().assign_face(face_id, person_id)?)
+    }
+
+    /// "Who is this?": the people this face most likely belongs to, best first.
+    pub fn face_suggestions(&self, face_id: i64, limit: u32) -> Result<Vec<PersonMatch>> {
+        Ok(self
+            .lib()
+            .face_suggestions(gallery_faces::MODEL_ID, face_id, limit as usize)?
+            .into_iter()
+            .map(|m| PersonMatch { person: m.person.into(), score: m.score })
+            .collect())
+    }
+
+    /// "New person": start a person with this face; returns the new id.
+    pub fn create_person(&self, face_id: i64, name: Option<String>) -> Result<i64> {
+        Ok(self.lib().create_person(face_id, name.as_deref())?)
+    }
+
+    /// "Not a face": forget a wrong detection.
+    pub fn delete_face(&self, face_id: i64) -> Result<()> {
+        Ok(self.lib().delete_face(face_id)?)
+    }
+
+    /// "Same person?": people who probably are one, most alike first.
+    pub fn merge_suggestions(&self, limit: u32) -> Result<Vec<MergeSuggestion>> {
+        Ok(self
+            .lib()
+            .merge_suggestions(gallery_faces::MODEL_ID, limit as usize)?
+            .into_iter()
+            .map(|m| MergeSuggestion { a: m.a.into(), b: m.b.into(), score: m.score })
+            .collect())
+    }
+
+    /// "No, not the same person": don't ask about this pair again.
+    pub fn dismiss_merge(&self, a: i64, b: i64) -> Result<()> {
+        Ok(self.lib().dismiss_merge(a, b)?)
     }
 }
 

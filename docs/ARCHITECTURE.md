@@ -74,9 +74,21 @@ Folder: [`rust/crates/core/src/`](../rust/crates/core/src/)
   - `remove_face_from_person` is "Not Asha": the face is taken out and never
     put back into that person automatically.
   - `assign_face` puts a face into a person by hand.
+  - `create_person` starts a new person from one face ("Someone new").
+  - `delete_face` forgets a wrong detection ("Not a face").
   - `set_person_hidden` hides or shows a person.
+- Help with what the strict grouping leaves undone:
+  - `face_suggestions` ("Who is this?"): the people a face most likely
+    belongs to, compared against each person's best faces, leaving out
+    people the user said it is not. Threshold `FACE_SUGGESTION_MIN`.
+  - `merge_suggestions` ("Same person?"): pairs of people whose faces look
+    alike, usually one person split in two. Never pairs two people with
+    different names; always pairs the same name twice. Threshold
+    `MERGE_SUGGESTION_MIN`.
+  - `dismiss_merge` remembers a "No" (`merge_people` carries those answers
+    over to the combined person).
 - Lists for the screens: `people`, `person_asset_keys`, `person_faces`,
-  `asset_faces`, `face_stats`.
+  `asset_faces` (who is in one photo, for the viewer), `face_stats`.
 
 ### `gallery-faces`: finding and recognising faces
 
@@ -114,7 +126,9 @@ above. Kotlin package name: [`uniffi.toml`](../rust/crates/ffi/uniffi.toml).
     takes file paths (PC and tests).
   - `analyze_faces` takes a decoded photo (RGBA) and stores its faces.
   - `cluster_faces` runs the grouping.
-- People: the lists and corrections above, under the same names.
+- People: the lists, corrections and suggestions above, under the same
+  names (`face_suggestions`, `create_person`, `delete_face`,
+  `merge_suggestions`, `dismiss_merge`, …).
 - Errors: `GalleryError` arrives in Kotlin as `GalleryException`.
 
 ### Tools
@@ -136,6 +150,7 @@ One SQLite file (`library.db` in the app's private storage):
 | `faces` | Each face: position in the photo, landmarks, quality, its 128-number embedding, and which person it belongs to (if any). |
 | `persons` | People: name, hidden or not, cover face. |
 | `face_rejections` | "Not this person" pairs, so corrections stick. |
+| `person_not_same` | "Same person?" questions answered No, so they aren't asked again. |
 | `meta` | Bookkeeping, e.g. the last sync number. |
 
 ## Android app (Kotlin)
@@ -154,7 +169,7 @@ Folder: [`android/app/src/main/java/dev/localgallery/`](../android/app/src/main/
 | [`faces/FaceScanner.kt`](../android/app/src/main/java/dev/localgallery/faces/FaceScanner.kt) | The scan loop: next photos from Rust, decode, `analyzeFaces`, group every 100 photos and at the end. One scan at a time. |
 | [`faces/FaceImageDecoder.kt`](../android/app/src/main/java/dev/localgallery/faces/FaceImageDecoder.kt) | Decodes a photo upright to roughly 1000–2000 px RGBA for Rust. |
 | [`faces/FaceScanWorker.kt`](../android/app/src/main/java/dev/localgallery/faces/FaceScanWorker.kt) | Background scanning with WorkManager, only while charging. |
-| [`ui/`](../android/app/src/main/java/dev/localgallery/ui/) | The screens: `GalleryRoot.kt` (tabs and navigation), `GalleryGridScreen.kt`, `ViewerScreen.kt`, `PeopleScreen.kt`, `PersonScreen.kt`, `DuplicatesScreen.kt`. |
+| [`ui/`](../android/app/src/main/java/dev/localgallery/ui/) | The screens: `GalleryRoot.kt` (tabs and navigation), `GalleryGridScreen.kt`, `ViewerScreen.kt` (with the face row), `FaceSheet.kt` ("Who is this?"), `PeopleScreen.kt` (with "Same person?"), `PersonScreen.kt`, `DuplicatesScreen.kt`. |
 
 The build ([`android/app/build.gradle.kts`](../android/app/build.gradle.kts))
 also compiles the Rust core for phones with cargo-ndk (`cargoBuild`),
@@ -176,5 +191,8 @@ Tests on the computer:
 | Finding faces | `FaceScanner.scan` → `FaceImageDecoder.decode` → `analyzeFaces` | `gallery-faces`: `FaceEngine::analyze` |
 | Grouping into people | `FaceScanner.scan` → `clusterFaces` | `people.rs`: `cluster_faces` |
 | Name, merge, "not this person", hide | `GalleryViewModel`: `renamePerson`, `mergePeople`, `removeFaces`, `setPersonHidden` | `people.rs`: `rename_person`, `merge_people`, `remove_face_from_person`, `set_person_hidden` |
+| Who is in a photo (viewer) | `ViewerScreen` → `GalleryViewModel.loadPhotoFaces` | `people.rs`: `asset_faces` |
+| "Who is this?", new person, not a face | `FaceSheet` → `GalleryViewModel`: `faceSuggestions`, `assignFace`, `createPerson`, `notAFace` | `people.rs`: `face_suggestions`, `assign_face`, `create_person`, `delete_face` |
+| "Same person?" | `PeopleScreen` → `GalleryViewModel`: `acceptMerge`, `dismissMerge` | `people.rs`: `merge_suggestions`, `merge_people`, `dismiss_merge` |
 | Background scan while charging | `FaceScanWorker.doWork` | same as finding faces |
 | Defuse | not built yet | not built yet |

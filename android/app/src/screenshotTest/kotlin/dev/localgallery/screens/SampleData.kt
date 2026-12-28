@@ -6,11 +6,14 @@ import dev.localgallery.DuplicatesState
 import dev.localgallery.FaceScanState
 import dev.localgallery.GalleryUiState
 import dev.localgallery.PersonDetail
+import dev.localgallery.core.AssetFace
 import dev.localgallery.core.DuplicateGroup
 import dev.localgallery.core.DuplicateMember
 import dev.localgallery.core.FaceRef
 import dev.localgallery.core.FaceStats
 import dev.localgallery.core.LibraryStats
+import dev.localgallery.core.MergeSuggestion
+import dev.localgallery.core.PersonMatch
 import dev.localgallery.core.PersonSummary
 import dev.localgallery.media.GalleryMedia
 import dev.localgallery.media.MediaAccess
@@ -105,6 +108,37 @@ object SampleData {
         person(10, null, 5, hidden = true),
     )
 
+    /** The viewer's photo: from a fixed date, so its header never changes. */
+    val viewerIndex: Int by lazy { media.indexOfFirst { !it.isVideo && it.id % 5 == 0L && it.id > 1016 } }
+
+    /** Someone the grouping left alone (looks like person 3, "No name"). */
+    private val unknownFace = AssetFace(face(3, 3_777L), personId = null, personName = null)
+
+    /** Who is in the viewer's photo: two known people and one unknown face. */
+    val viewerFaces: Map<String, List<AssetFace>> by lazy {
+        mapOf(
+            media[viewerIndex].id.toString() to listOf(
+                AssetFace(face(1, 1_501L), personId = 1L, personName = "Asha"),
+                AssetFace(face(5, 5_501L), personId = 5L, personName = "Dad"),
+                unknownFace,
+            ),
+        )
+    }
+
+    val whoIsThisFace = unknownFace
+    val whoIsThisSuggestions by lazy {
+        listOf(PersonMatch(people[2], 0.58f), PersonMatch(people[6], 0.31f))
+    }
+
+    /** One person split in two by the strict grouping. */
+    val samePerson = MergeSuggestion(
+        a = people[2],
+        b = PersonSummary(
+            id = 11, name = null, hidden = false, faceCount = 9uL, photoCount = 9uL, cover = face(3, 3_888L),
+        ),
+        score = 0.41f,
+    )
+
     private val libraryStats = LibraryStats(
         total = 4812uL, images = 4391uL, videos = 421uL, totalBytes = 31_400_000_000uL,
         hashed = 4812uL, hashFailed = 0uL, duplicateGroups = 3uL, duplicateWastedBytes = 64_000_000uL,
@@ -136,6 +170,7 @@ object SampleData {
         ),
         people = people,
         faceScan = FaceScanState(running = true, done = 1230, total = 2933),
+        mergeSuggestions = listOf(samePerson),
     )
 
     /** Faces of Asha, plus two that are someone else (for review). */

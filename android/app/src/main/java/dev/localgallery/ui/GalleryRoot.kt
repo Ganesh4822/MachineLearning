@@ -85,6 +85,18 @@ fun GalleryRoot(viewModel: GalleryViewModel) {
         if (personId != NO_PERSON) viewModel.openPerson(personId) else viewModel.closePerson()
     }
 
+    val faceActions = FaceActions(
+        suggestions = viewModel::faceSuggestions,
+        openPerson = { id ->
+            viewerSource = VIEWER_CLOSED
+            personId = id
+        },
+        assign = viewModel::assignFace,
+        createPerson = viewModel::createPerson,
+        notThisPerson = viewModel::notThisPerson,
+        notAFace = viewModel::notAFace,
+    )
+
     if (viewerSource != VIEWER_CLOSED) {
         val items = if (viewerSource == VIEWER_ALL) state.items else state.personDetail?.media.orEmpty()
         BackHandler { viewerSource = VIEWER_CLOSED }
@@ -93,6 +105,9 @@ fun GalleryRoot(viewModel: GalleryViewModel) {
             startIndex = viewerIndex,
             onClose = { viewerSource = VIEWER_CLOSED },
             onTrash = { moveToTrash(listOf(it)) },
+            photoFaces = state.photoFaces,
+            onPhotoShown = viewModel::loadPhotoFaces,
+            faceActions = faceActions,
         )
         return
     }
@@ -129,6 +144,8 @@ fun GalleryRoot(viewModel: GalleryViewModel) {
                 onOpenPerson = { personId = it },
                 onScan = viewModel::startFaceScan,
                 onStop = viewModel::stopFaceScan,
+                onSamePerson = viewModel::acceptMerge,
+                onNotSamePerson = viewModel::dismissMerge,
             )
             Tab.CLEAN_UP -> DuplicatesScreen(
                 state = state.duplicates,

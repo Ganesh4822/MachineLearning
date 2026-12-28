@@ -8,7 +8,7 @@ use crate::model::{
     DuplicateGroup, DuplicateMember, HashJob, LibraryStats, MediaItem, MediaKind, SyncStats,
 };
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE meta (
@@ -70,6 +70,16 @@ CREATE TABLE face_rejections (                -- the user said: this face is not
 );
 ";
 
+/// "Not the same person" answers to merge suggestions.
+const SCHEMA_V3: &str = "
+CREATE TABLE person_not_same (
+    a INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+    b INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+    PRIMARY KEY (a, b),
+    CHECK (a < b)
+);
+";
+
 /// The gallery's own database. It mirrors what the phone's media store
 /// reports and adds what the app computes (hashes now; faces and Defuse
 /// records later).
@@ -118,6 +128,12 @@ impl Library {
             let tx = self.conn.transaction()?;
             tx.execute_batch(SCHEMA_V2)?;
             tx.pragma_update(None, "user_version", 2)?;
+            tx.commit()?;
+        }
+        if version < 3 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V3)?;
+            tx.pragma_update(None, "user_version", 3)?;
             tx.commit()?;
         }
         Ok(())

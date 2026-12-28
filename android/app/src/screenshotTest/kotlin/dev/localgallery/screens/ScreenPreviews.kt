@@ -1,12 +1,27 @@
 package dev.localgallery.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.LocalAsyncImagePreviewHandler
 import com.android.tools.screenshot.PreviewTest
 import dev.localgallery.ui.DuplicatesScreen
+import dev.localgallery.ui.FaceSheetContent
 import dev.localgallery.ui.GalleryGridScreen
 import dev.localgallery.ui.PeopleScreen
 import dev.localgallery.ui.PermissionScreen
@@ -56,9 +71,49 @@ fun Screen2PhotosDark() = Frame(dark = true) {
 @Preview(widthDp = W, heightDp = H, showBackground = true)
 @Composable
 fun Screen3Viewer() = Frame {
-    // A photo from a fixed date, so the header (date and time) never changes.
-    val fixed = SampleData.media.indexOfFirst { !it.isVideo && it.id % 5 == 0L && it.id > 1016 }
-    ViewerScreen(SampleData.media, startIndex = fixed, onClose = {}, onTrash = {})
+    ViewerScreen(
+        SampleData.media,
+        startIndex = SampleData.viewerIndex,
+        onClose = {},
+        onTrash = {},
+        photoFaces = SampleData.viewerFaces,
+    )
+}
+
+/** The "Who is this?" sheet over the viewer (drawn by hand: previews can't show real sheets). */
+@OptIn(ExperimentalMaterial3Api::class)
+@PreviewTest
+@Preview(widthDp = W, heightDp = H, showBackground = true)
+@Composable
+fun Screen3bWhoIsThis() = Frame {
+    Box(Modifier.fillMaxSize()) {
+        ViewerScreen(
+            SampleData.media,
+            startIndex = SampleData.viewerIndex,
+            onClose = {},
+            onTrash = {},
+            photoFaces = SampleData.viewerFaces,
+        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
+        Surface(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                BottomSheetDefaults.DragHandle()
+                FaceSheetContent(
+                    face = SampleData.whoIsThisFace,
+                    suggestions = SampleData.whoIsThisSuggestions,
+                    onOpenPerson = {},
+                    onAssign = {},
+                    onCreate = {},
+                    onNotThisPerson = {},
+                    onNotAFace = {},
+                )
+            }
+        }
+    }
 }
 
 @PreviewTest

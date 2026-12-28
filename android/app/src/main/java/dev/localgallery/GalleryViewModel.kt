@@ -9,12 +9,15 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.localgallery.core.AssetFace
 import dev.localgallery.core.DuplicateGroup
 import dev.localgallery.core.FaceRef
 import dev.localgallery.core.FaceStats
 import dev.localgallery.core.GalleryCore
 import dev.localgallery.core.GalleryException
 import dev.localgallery.core.LibraryStats
+import dev.localgallery.core.MergeSuggestion
+import dev.localgallery.core.PersonMatch
 import dev.localgallery.core.PersonSummary
 import dev.localgallery.core.coreVersion
 import dev.localgallery.faces.FaceScanWorker
@@ -85,6 +88,10 @@ data class GalleryUiState(
     val personDetail: PersonDetail? = null,
     /** The open person no longer exists (e.g. all their faces were removed). */
     val personGone: Boolean = false,
+    /** Faces of recently viewed photos, by photo key (for the viewer). */
+    val photoFaces: Map<String, List<AssetFace>> = emptyMap(),
+    /** "Same person?" questions, most likely first. */
+    val mergeSuggestions: List<MergeSuggestion> = emptyList(),
 )
 
 class GalleryViewModel(app: Application) : AndroidViewModel(app) {
@@ -248,7 +255,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val (stats, people) = withContext(Dispatchers.IO) { core.faceStats() to core.people(true) }
-                _state.update { it.copy(faceStats = stats, people = people) }
+                val maybeSame = withContext(Dispatchers.IO) { core.mergeSuggestions(3u) }
+                _state.update { it.copy(faceStats = stats, people = people, mergeSuggestions = maybeSame) }
                 openPersonId?.let { loadPerson(it) }
             } catch (e: GalleryException) {
                 Log.e(TAG, "people refresh failed", e)
@@ -331,6 +339,76 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     fun removeFaces(faceIds: List<Long>) = editPeople { core -> faceIds.forEach { core.removeFaceFromPerson(it) } }
 
     fun setPersonHidden(id: Long, hidden: Boolean) = editPeople { it.setPersonHidden(id, hidden) }
+
+    /** "Same person?" → Yes. Keeps the named one, else the one with more photos. */
+    fun acceptMerge(s: MergeSuggestion) {
+        val aFirst = when {
+            s.a.name != null && s.b.name == null -> true
+            s.b.name != null && s.a.name == null -> false
+            else -> s.a.photoCount >= s.b.photoCount
+        }
+        val (keep, other) = if (aFirst) s.a to s.b else s.b to s.a
+        editPeople { it.mergePeople(keep.id, other.id) }
+    }
+
+    /** "Same person?" → No. Never asked again for this pair. */
+    fun dismissMerge(s: MergeSuggestion) = editPeople { it.dismissMerge(s.a.id, s.b.id) }
+
+    // ---- Faces in the viewer ----------------------------------------------
+
+    /** Load the faces of a photo for the viewer's face row. */
+    fun loadPhotoFaces(photoKey: String) {
+        val core = core ?: return
+        viewModelScope.launch {
+            val faces = try {
+                withContext(Dispatchers.IO) { core.assetFaces(photoKey) }
+            } catch (e: GalleryException) {
+                Log.w(TAG, "faces for $photoKey: ${e.message}")
+                return@launch
+            }
+            _state.update { st ->
+                // Keep only the most recent photos.
+                val updated = (st.photoFaces - photoKey) + (photoKey to faces)
+                st.copy(photoFaces = if (updated.size > 30) updated.entries.drop(updated.size - 30).associate { it.toPair() } else updated)
+            }
+        }
+    }
+
+    /** "Who is this?" candidates for a face, best first. */
+    suspend fun faceSuggestions(faceId: Long): List<PersonMatch> {
+        val core = core ?: return emptyList()
+        return withContext(Dispatchers.IO) {
+            try {
+                core.faceSuggestions(faceId, 5u)
+            } catch (e: GalleryException) {
+                Log.w(TAG, "suggestions for face $faceId: ${e.message}")
+                emptyList()
+            }
+        }
+    }
+
+    private fun editFace(photoKey: String, action: (GalleryCore) -> Unit) {
+        val core = core ?: return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { action(core) }
+            } catch (e: GalleryException) {
+                Log.e(TAG, "face edit failed", e)
+            }
+            loadPhotoFaces(photoKey)
+            refreshPeople()
+        }
+    }
+
+    fun assignFace(photoKey: String, faceId: Long, personId: Long) =
+        editFace(photoKey) { it.assignFace(faceId, personId) }
+
+    fun createPerson(photoKey: String, faceId: Long, name: String) =
+        editFace(photoKey) { it.createPerson(faceId, name.trim().ifEmpty { null }) }
+
+    fun notThisPerson(photoKey: String, faceId: Long) = editFace(photoKey) { it.removeFaceFromPerson(faceId) }
+
+    fun notAFace(photoKey: String, faceId: Long) = editFace(photoKey) { it.deleteFace(faceId) }
 
     // ---- Helpers ----------------------------------------------------------
 

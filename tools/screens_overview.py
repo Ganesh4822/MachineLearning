@@ -14,9 +14,10 @@ out = Path(sys.argv[2])
 labels = {
     "Screen1Photos": "Photos",
     "Screen2PhotosDark": "Photos (dark mode)",
-    "Screen3Viewer": "Viewer",
+    "Screen3Viewer": "Viewer: who's in the photo",
+    "Screen3bWhoIsThis": "Who is this?",
     "Screen4PeopleFirstRun": "People: first visit",
-    "Screen5PeopleScanning": "People: while scanning",
+    "Screen5PeopleScanning": "People: scanning, same person?",
     "Screen6Person": "A person's photos",
     "Screen7PersonReviewFaces": "Review faces",
     "Screen8CleanUp": "Clean up: duplicates",

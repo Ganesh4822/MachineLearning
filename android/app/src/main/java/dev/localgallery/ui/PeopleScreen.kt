@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import dev.localgallery.FaceScanState
 import dev.localgallery.GalleryUiState
 import dev.localgallery.core.FaceStats
+import dev.localgallery.core.MergeSuggestion
 import dev.localgallery.core.PersonSummary
 import dev.localgallery.faces.pendingPhotos
 
@@ -48,6 +49,8 @@ fun PeopleScreen(
     onOpenPerson: (Long) -> Unit,
     onScan: () -> Unit,
     onStop: () -> Unit,
+    onSamePerson: (MergeSuggestion) -> Unit = {},
+    onNotSamePerson: (MergeSuggestion) -> Unit = {},
 ) {
     var showHidden by rememberSaveable { mutableStateOf(false) }
     val hiddenCount = state.people.count { it.hidden }
@@ -63,6 +66,15 @@ fun PeopleScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 ScanCard(state.faceStats, state.faceScan, onScan, onStop)
+            }
+            state.mergeSuggestions.firstOrNull()?.let { suggestion ->
+                item(span = { GridItemSpan(maxLineSpan) }, key = "same-${suggestion.a.id}-${suggestion.b.id}") {
+                    SamePersonCard(
+                        suggestion,
+                        onYes = { onSamePerson(suggestion) },
+                        onNo = { onNotSamePerson(suggestion) },
+                    )
+                }
             }
             if (visible.isEmpty() && state.faceStats?.let { it.photosScanned > 0u } == true && !state.faceScan.running) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -142,6 +154,41 @@ private fun ScanCard(stats: FaceStats?, scan: FaceScanState, onScan: () -> Unit,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** "Same person?": two people whose faces look alike; one tap to combine. */
+@Composable
+private fun SamePersonCard(suggestion: MergeSuggestion, onYes: () -> Unit, onNo: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Same person?", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (p in listOf(suggestion.a, suggestion.b)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        FaceAvatar(p.cover, size = 80.dp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(p.name ?: "No name", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "${formatCount(p.photoCount)} photos",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onNo) { Text("No") }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = onYes) { Text("Yes, combine") }
+            }
         }
     }
 }

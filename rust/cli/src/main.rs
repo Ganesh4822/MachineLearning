@@ -322,6 +322,13 @@ fn print_people(lib: &Library) -> Result<()> {
             if keys.len() > 6 { ", ..." } else { "" }
         );
     }
+    let maybe_same = lib.merge_suggestions(gallery_faces::MODEL_ID, 10)?;
+    if !maybe_same.is_empty() {
+        println!("possibly the same person (the app asks \"Same person?\"):");
+        for m in maybe_same {
+            println!("  person {} and person {}  (similarity {:.2})", m.a.id, m.b.id, m.score);
+        }
+    }
     Ok(())
 }
 

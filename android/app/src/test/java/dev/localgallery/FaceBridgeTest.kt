@@ -14,7 +14,10 @@ import org.junit.Test
 /**
  * Face recognition through the generated Kotlin bindings, on the computer.
  * Set FACE_TEST_PHOTOS to a folder of photos to also run real faces through
- * it (skipped otherwise).
+ * it (skipped otherwise). Name the files `<person>_<anything>.jpg`, one face
+ * each: the test then checks that the grouping never mixes people, that
+ * "Who is this?" finds the right person, and that "Same person?" never pairs
+ * two different people.
  */
 class FaceBridgeTest {
 
@@ -88,6 +91,33 @@ class FaceBridgeTest {
         people.forEach { p -> println("  person ${p.id}: ${core.personMediaKeys(p.id)}") }
         assertTrue("every photo should have a face", faces >= files.size.toUInt())
         assertTrue("expected at least one person", people.isNotEmpty())
+
+        val label = { key: String -> key.substringBefore('_') }
+        for (p in people) {
+            val labels = core.personMediaKeys(p.id).map(label).toSet()
+            assertEquals("person ${p.id} mixes $labels", 1, labels.size)
+        }
+
+        // People left out by the grouping (fewer than 3 photos): start a
+        // person from one photo, and their other photo must suggest them.
+        val unassigned = files.groupBy { label(it.name) }
+            .mapValues { (_, fs) -> fs.mapNotNull { f -> core.assetFaces(f.name).singleOrNull()?.takeIf { it.personId == null } } }
+            .filterValues { it.size >= 2 }
+        for ((who, faces) in unassigned) {
+            val id = core.createPerson(faces[0].face.faceId, who)
+            val suggestions = core.faceSuggestions(faces[1].face.faceId, 3u)
+            println("  who is this ($who): ${suggestions.map { "${it.person.name ?: it.person.id} %.2f".format(it.score) }}")
+            assertEquals("$who's other photo should suggest $who", id, suggestions.firstOrNull()?.person?.id)
+            core.assignFace(faces[1].face.faceId, id)
+        }
+
+        val maybeSame = core.mergeSuggestions(10u)
+        println("  same person? ${maybeSame.map { "${it.a.id}+${it.b.id} %.2f".format(it.score) }}")
+        for (m in maybeSame) {
+            val la = core.personMediaKeys(m.a.id).map(label).toSet()
+            val lb = core.personMediaKeys(m.b.id).map(label).toSet()
+            assertEquals("suggested merging different people: $la and $lb", la, lb)
+        }
 
         core.renamePerson(people[0].id, "Test")
         assertEquals("Test", core.people(false).first { it.id == people[0].id }.name)

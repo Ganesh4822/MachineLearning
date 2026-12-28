@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import dev.localgallery.core.AssetFace
 import dev.localgallery.media.GalleryMedia
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import androidx.media3.common.MediaItem as PlayerItem
@@ -54,6 +55,11 @@ fun ViewerScreen(
     startIndex: Int,
     onClose: () -> Unit,
     onTrash: (Uri) -> Unit,
+    /** Faces per photo key, as far as loaded. */
+    photoFaces: Map<String, List<AssetFace>> = emptyMap(),
+    /** Asks for a photo's faces when it comes into view. */
+    onPhotoShown: (photoKey: String) -> Unit = {},
+    faceActions: FaceActions? = null,
 ) {
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -61,7 +67,13 @@ fun ViewerScreen(
     }
     val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex)) { items.size }
     var chromeVisible by remember { mutableStateOf(true) }
+    var openFaceId by remember { mutableStateOf<Long?>(null) }
     val context = LocalContext.current
+
+    LaunchedEffect(pagerState.currentPage) {
+        openFaceId = null
+        items.getOrNull(pagerState.currentPage)?.takeIf { !it.isVideo }?.let { onPhotoShown(it.id.toString()) }
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
@@ -96,6 +108,24 @@ fun ViewerScreen(
         }
 
         val current = items.getOrNull(pagerState.currentPage)
+        val currentKey = current?.id?.toString()
+        val faces = if (current != null && !current.isVideo) photoFaces[currentKey].orEmpty() else emptyList()
+        if (chromeVisible && faces.isNotEmpty()) {
+            FaceStrip(
+                faces = faces,
+                onFace = { openFaceId = it.face.faceId },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .navigationBarsPadding(),
+            )
+        }
+        // Looked up by id, so the sheet follows changes (and closes if the face is gone).
+        val openFace = openFaceId?.let { id -> faces.firstOrNull { it.face.faceId == id } }
+        if (openFace != null && faceActions != null && currentKey != null) {
+            FaceSheet(photoKey = currentKey, face = openFace, actions = faceActions, onDismiss = { openFaceId = null })
+        }
         if (chromeVisible && current != null) {
             Row(
                 Modifier

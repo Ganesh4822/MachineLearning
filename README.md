@@ -9,6 +9,9 @@ An offline Android gallery app with a Rust core. See [PLAN.md](PLAN.md) for the 
 - **Rust core** running on the phone: every photo and video is mirrored into its own SQLite library. The line under the title shows the Rust version and item count.
 - **Duplicates**: the Rust core hashes every file (BLAKE3) and lists byte-identical copies. You can move the extra copies to Android's trash, after a system confirmation; trashed items can be restored for 30 days.
 - **People** (on-device face recognition): the Rust core finds faces with YuNet, describes each with SFace (128 numbers), and groups faces into people. Someone becomes a person once their face is in at least 3 photos. You can name people, combine two people who are the same person, take wrong faces out ("Not Asha"; they won't be put back automatically), and hide people. Scanning runs from the People tab, and also by itself while the phone is charging.
+  - The **viewer shows who is in each photo**; tap a face to open that person.
+  - Tap an unknown face for **"Who is this?"**: the most likely people are listed first, or start a new person, or mark a wrong detection as "Not a face". This is also how people with fewer than 3 photos get a name.
+  - The People tab asks **"Same person?"** when two people's faces look alike (usually one person split in two by the strict grouping). One tap combines them; a "No" is remembered, and two people you named differently are never suggested.
 - **Offline**: the app has no `INTERNET` permission, so Android blocks all network access for it. The build strips that permission if any library tries to add it. The face models ship inside the app.
 
 Not built yet: faces in videos, Defuse, albums view, search. See the roadmap in PLAN.md.

@@ -17,7 +17,8 @@ pub use error::{Error, Result};
 pub use exif_meta::{ExifInfo, read_exif};
 pub use hash::{ContentHash, hash_file, hash_reader};
 pub use people::{
-    AssetFace, ClusterParams, ClusterStats, FaceJob, FaceRef, FaceStats, NewFace, PersonSummary,
+    AssetFace, ClusterParams, ClusterStats, FACE_SUGGESTION_MIN, FaceJob, FaceRef, FaceStats,
+    MERGE_SUGGESTION_MIN, MergeSuggestion, NewFace, PersonMatch, PersonSummary,
 };
 pub use model::{
     DuplicateGroup, DuplicateMember, HashJob, LibraryStats, MediaItem, MediaKind, SyncStats,

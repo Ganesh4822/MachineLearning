@@ -16,10 +16,17 @@
 //! corrections stay put. Wrongly merged people are worse than split ones
 //! (merging is one tap; splitting means reviewing faces), so the defaults
 //! are deliberately strict.
+//!
+//! Because of that, the user gets help with what the grouping leaves undone:
+//! - `face_suggestions` ("Who is this?"): the people a face most likely
+//!   belongs to, for faces the grouping left alone.
+//! - `merge_suggestions` ("Same person?"): pairs of people whose faces look
+//!   alike, probably one person split in two. A "No" (`dismiss_merge`) is
+//!   remembered, and two people with different names are never suggested.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::db::Library;
 use crate::error::{Error, Result};
@@ -124,6 +131,69 @@ pub struct ClusterStats {
     pub unassigned: u64,
     /// People with at least one face.
     pub people: u64,
+}
+
+/// A person a face may belong to, and how well it matches (average of the
+/// face's 3 best similarities with that person's faces).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonMatch {
+    pub person: PersonSummary,
+    pub score: f32,
+}
+
+/// Two people who are probably the same person.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergeSuggestion {
+    pub a: PersonSummary,
+    pub b: PersonSummary,
+    /// Average of the 3 best similarities between their faces.
+    pub score: f32,
+}
+
+/// "Who is this?" lists people whose match reaches this. Lower than the
+/// automatic thresholds: the user picks, so a near miss is still useful.
+pub const FACE_SUGGESTION_MIN: f32 = 0.25;
+/// "Same person?" is asked for people whose faces match at least this well.
+/// On the labelled test photos different people never got above 0.26.
+pub const MERGE_SUGGESTION_MIN: f32 = 0.32;
+/// Best faces per person compared for "Who is this?".
+const FACE_SUGGESTION_EXEMPLARS: usize = 32;
+/// Best faces per person compared for "Same person?" (every pair of people
+/// is compared, so this stays small).
+const MERGE_EXEMPLARS: usize = 8;
+
+/// Average of the `k` largest values (all of them if there are fewer).
+fn top_mean(mut sims: Vec<f32>, k: usize) -> f32 {
+    if sims.is_empty() {
+        return f32::MIN;
+    }
+    sims.sort_by(|a, b| b.total_cmp(a));
+    let top = &sims[..sims.len().min(k)];
+    top.iter().sum::<f32>() / top.len() as f32
+}
+
+/// The best `per_person` face embeddings of each person (current model only).
+fn exemplars(
+    conn: &Connection,
+    model: &str,
+    per_person: usize,
+    include_hidden: bool,
+) -> Result<BTreeMap<i64, Vec<Vec<f32>>>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT f.person_id, f.embedding FROM faces f JOIN persons p ON p.id = f.person_id
+         WHERE f.model = ?1 AND (?2 OR p.hidden = 0)
+         ORDER BY f.person_id, f.quality DESC, f.id",
+    )?;
+    let mut out: BTreeMap<i64, Vec<Vec<f32>>> = BTreeMap::new();
+    let mut rows = stmt.query(params![model, include_hidden])?;
+    while let Some(r) = rows.next()? {
+        let pid: i64 = r.get(0)?;
+        let list = out.entry(pid).or_default();
+        if list.len() < per_person {
+            list.push(blob_f32(&r.get::<_, Vec<u8>>(1)?));
+        }
+    }
+    Ok(out)
 }
 
 fn f32_blob(v: &[f32]) -> Vec<u8> {
@@ -409,6 +479,17 @@ impl Library {
             "UPDATE persons SET name = COALESCE(name, (SELECT name FROM persons WHERE id = ?2)) WHERE id = ?1",
             [keep, other],
         )?;
+        // "Not the same person" answers about `other` now apply to `keep`.
+        let not_same: Vec<i64> = {
+            let mut stmt = tx.prepare(
+                "SELECT CASE WHEN a = ?1 THEN b ELSE a END FROM person_not_same WHERE a = ?1 OR b = ?1",
+            )?;
+            let rows = stmt.query_map([other], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for x in not_same.into_iter().filter(|&x| x != keep) {
+            tx.execute("INSERT OR IGNORE INTO person_not_same (a, b) VALUES (?1, ?2)", [keep.min(x), keep.max(x)])?;
+        }
         tx.execute("DELETE FROM persons WHERE id = ?1", [other])?;
         pick_covers(&tx)?;
         tx.commit()?;
@@ -446,6 +527,129 @@ impl Library {
         tx.execute("DELETE FROM face_rejections WHERE face_id = ?1 AND person_id = ?2", [face_id, person_id])?;
         pick_covers(&tx)?;
         drop_empty_people(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// "Who is this?": the people this face most likely belongs to, best
+    /// first. Leaves out its current person and people the user said it
+    /// is not.
+    pub fn face_suggestions(&self, model: &str, face_id: i64, limit: usize) -> Result<Vec<PersonMatch>> {
+        let (emb, current, face_model): (Vec<u8>, Option<i64>, String) = self
+            .conn
+            .query_row("SELECT embedding, person_id, model FROM faces WHERE id = ?1", [face_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?
+            .ok_or(Error::UnknownFace(face_id))?;
+        if face_model != model {
+            return Ok(Vec::new());
+        }
+        let target = blob_f32(&emb);
+        let rejected: HashSet<i64> = {
+            let mut stmt = self.conn.prepare_cached("SELECT person_id FROM face_rejections WHERE face_id = ?1")?;
+            let rows = stmt.query_map([face_id], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut scored: Vec<(i64, f32)> = exemplars(&self.conn, model, FACE_SUGGESTION_EXEMPLARS, true)?
+            .into_iter()
+            .filter(|(pid, _)| Some(*pid) != current && !rejected.contains(pid))
+            .map(|(pid, embs)| (pid, top_mean(embs.iter().map(|e| dot(&target, e)).collect(), 3)))
+            .filter(|&(_, score)| score >= FACE_SUGGESTION_MIN)
+            .collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        scored.truncate(limit);
+        let people: HashMap<i64, PersonSummary> = self.people(true)?.into_iter().map(|p| (p.id, p)).collect();
+        Ok(scored
+            .into_iter()
+            .filter_map(|(pid, score)| people.get(&pid).cloned().map(|person| PersonMatch { person, score }))
+            .collect())
+    }
+
+    /// "New person": start a person with this face. Returns the new id.
+    pub fn create_person(&mut self, face_id: i64, name: Option<&str>) -> Result<i64> {
+        let name = name.map(str::trim).filter(|n| !n.is_empty());
+        let tx = self.conn.transaction()?;
+        if tx.query_row("SELECT 1 FROM faces WHERE id = ?1", [face_id], |_| Ok(())).optional()?.is_none() {
+            return Err(Error::UnknownFace(face_id));
+        }
+        tx.execute("INSERT INTO persons (name, created_at_ms) VALUES (?1, ?2)", params![name, now_ms()])?;
+        let pid = tx.last_insert_rowid();
+        tx.execute("UPDATE faces SET person_id = ?2, by_user = 1 WHERE id = ?1", [face_id, pid])?;
+        pick_covers(&tx)?;
+        drop_empty_people(&tx)?;
+        tx.commit()?;
+        Ok(pid)
+    }
+
+    /// "Not a face": forget a wrong detection. It stays gone unless the
+    /// photo is edited (then the photo is scanned again).
+    pub fn delete_face(&mut self, face_id: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if tx.execute("DELETE FROM faces WHERE id = ?1", [face_id])? == 0 {
+            return Err(Error::UnknownFace(face_id));
+        }
+        pick_covers(&tx)?;
+        drop_empty_people(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// "Same person?": visible people whose faces look alike, most alike
+    /// first. People with different names are never suggested (the user
+    /// already told them apart); people with the same name always are.
+    pub fn merge_suggestions(&self, model: &str, limit: usize) -> Result<Vec<MergeSuggestion>> {
+        let ex = exemplars(&self.conn, model, MERGE_EXEMPLARS, false)?;
+        let people: HashMap<i64, PersonSummary> = self.people(false)?.into_iter().map(|p| (p.id, p)).collect();
+        let dismissed: HashSet<(i64, i64)> = {
+            let mut stmt = self.conn.prepare_cached("SELECT a, b FROM person_not_same")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let ids: Vec<i64> = ex.keys().copied().filter(|id| people.contains_key(id)).collect();
+        let mut found: Vec<(i64, i64, f32, bool)> = Vec::new();
+        for (i, &a) in ids.iter().enumerate() {
+            for &b in &ids[i + 1..] {
+                if dismissed.contains(&(a, b)) {
+                    continue;
+                }
+                let (name_a, name_b) = (people[&a].name.as_deref(), people[&b].name.as_deref());
+                let same_name = matches!((name_a, name_b), (Some(x), Some(y)) if x.trim().eq_ignore_ascii_case(y.trim()));
+                if name_a.is_some() && name_b.is_some() && !same_name {
+                    continue;
+                }
+                let mut sims = Vec::with_capacity(ex[&a].len() * ex[&b].len());
+                for x in &ex[&a] {
+                    for y in &ex[&b] {
+                        sims.push(dot(x, y));
+                    }
+                }
+                let score = top_mean(sims, 3);
+                if same_name || score >= MERGE_SUGGESTION_MIN {
+                    found.push((a, b, score, same_name));
+                }
+            }
+        }
+        found.sort_by(|x, y| y.3.cmp(&x.3).then(y.2.total_cmp(&x.2)).then(x.0.cmp(&y.0)).then(x.1.cmp(&y.1)));
+        found.truncate(limit);
+        Ok(found
+            .into_iter()
+            .map(|(a, b, score, _)| MergeSuggestion { a: people[&a].clone(), b: people[&b].clone(), score })
+            .collect())
+    }
+
+    /// The user answered "No" to "Same person?": never ask about this pair again.
+    pub fn dismiss_merge(&mut self, a: i64, b: i64) -> Result<()> {
+        if a == b {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        for id in [a, b] {
+            if !person_exists(&tx, id)? {
+                return Err(Error::UnknownPerson(id));
+            }
+        }
+        tx.execute("INSERT OR IGNORE INTO person_not_same (a, b) VALUES (?1, ?2)", [a.min(b), a.max(b)])?;
         tx.commit()?;
         Ok(())
     }
@@ -494,10 +698,7 @@ impl Library {
                 if rejected.contains(&(f.id, pid)) {
                     continue;
                 }
-                let mut sims: Vec<f32> = idxs.iter().map(|&j| dot(&f.emb, &faces[j].emb)).collect();
-                sims.sort_by(|a, b| b.total_cmp(a));
-                let top = &sims[..sims.len().min(3)];
-                let score = top.iter().sum::<f32>() / top.len() as f32;
+                let score = top_mean(idxs.iter().map(|&j| dot(&f.emb, &faces[j].emb)).collect(), 3);
                 if score >= threshold && best.is_none_or(|(_, b)| score > b) {
                     best = Some((pid, score));
                 }
@@ -607,6 +808,16 @@ mod tests {
             v.iter_mut().for_each(|x| *x /= n);
             v
         }
+        /// A unit vector whose cosine with `base` is `cos`.
+        fn tilted(&mut self, base: &[f32], cos: f32) -> Vec<f32> {
+            let r = self.unit();
+            let d: f32 = r.iter().zip(base).map(|(x, y)| x * y).sum();
+            let mut ortho: Vec<f32> = r.iter().zip(base).map(|(x, b)| x - d * b).collect();
+            let n = ortho.iter().map(|x| x * x).sum::<f32>().sqrt();
+            ortho.iter_mut().for_each(|x| *x /= n);
+            let sin = (1.0 - cos * cos).sqrt();
+            base.iter().zip(&ortho).map(|(b, o)| cos * b + sin * o).collect()
+        }
         /// A face of the person with this centre: same-person similarity ~0.7.
         fn face_of(&mut self, centre: &[f32]) -> Vec<f32> {
             let mut v: Vec<f32> = centre.iter().map(|c| c + 0.058 * self.gauss()).collect();
@@ -658,6 +869,15 @@ mod tests {
             ids.insert(k.to_string(), lib.store_faces(k, MODEL, faces).unwrap());
         }
         (lib, ids)
+    }
+
+    /// Put these faces into a new person by hand.
+    fn make_person(lib: &mut Library, faces: &[i64], name: Option<&str>) -> i64 {
+        let p = lib.create_person(faces[0], name).unwrap();
+        for &f in &faces[1..] {
+            lib.assign_face(f, p).unwrap();
+        }
+        p
     }
 
     fn person_of(lib: &Library, face_id: i64) -> Option<i64> {
@@ -880,5 +1100,112 @@ mod tests {
         assert_eq!(faces.len(), 2);
         assert_eq!(faces[0].person_name.as_deref(), Some("Asha"));
         assert_eq!(faces[1].person_id, None);
+    }
+
+    #[test]
+    fn who_is_this_ranks_the_right_person_first() {
+        let mut rng = Rng(31);
+        let (a, b) = (rng.unit(), rng.unit());
+        let mut photos: Vec<(String, Vec<NewFace>)> = Vec::new();
+        for i in 0..4 {
+            photos.push((format!("a{i}"), vec![face(rng.face_of(&a), 0.9)]));
+            photos.push((format!("b{i}"), vec![face(rng.face_of(&b), 0.9)]));
+        }
+        photos.push(("unknown".into(), vec![face(rng.face_of(&a), 0.9)]));
+        photos.push(("stranger".into(), vec![face(rng.unit(), 0.9)]));
+        let refs: Vec<(&str, Vec<NewFace>)> = photos.iter().map(|(k, f)| (k.as_str(), f.clone())).collect();
+        let (mut lib, ids) = library_with(&refs);
+        let faces_of = |prefix: &str| (0..4).map(|i| ids[&format!("{prefix}{i}")][0]).collect::<Vec<_>>();
+        let pa = make_person(&mut lib, &faces_of("a"), Some("Asha"));
+        let pb = make_person(&mut lib, &faces_of("b"), None);
+
+        let unknown = ids["unknown"][0];
+        let s = lib.face_suggestions(MODEL, unknown, 5).unwrap();
+        assert_eq!(s[0].person.id, pa, "{s:?}");
+        assert_eq!(s[0].person.name.as_deref(), Some("Asha"));
+        assert!(s[0].score > 0.5, "{s:?}");
+        assert!(s.iter().all(|m| m.person.id != pb), "a different person must not be suggested: {s:?}");
+        assert!(lib.face_suggestions(MODEL, ids["stranger"][0], 5).unwrap().is_empty());
+
+        // A face's own person is not suggested, nor a person it was taken out of.
+        lib.assign_face(unknown, pa).unwrap();
+        assert!(lib.face_suggestions(MODEL, unknown, 5).unwrap().iter().all(|m| m.person.id != pa));
+        lib.remove_face_from_person(unknown).unwrap();
+        assert!(lib.face_suggestions(MODEL, unknown, 5).unwrap().is_empty());
+        assert!(matches!(lib.face_suggestions(MODEL, 999_999, 5), Err(Error::UnknownFace(_))));
+    }
+
+    #[test]
+    fn new_person_from_a_face_and_not_a_face() {
+        let mut rng = Rng(37);
+        let (mut lib, ids) = library_with(&[
+            ("stranger", vec![face(rng.unit(), 0.9)]),
+            ("poster", vec![face(rng.unit(), 0.9)]),
+        ]);
+        let stranger = ids["stranger"][0];
+        let p = lib.create_person(stranger, Some(" Leela ")).unwrap();
+        let people = lib.people(false).unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!((people[0].id, people[0].name.as_deref()), (p, Some("Leela")));
+        assert_eq!(lib.asset_faces("stranger").unwrap()[0].person_name.as_deref(), Some("Leela"));
+        // Grouping never moves a face the user placed.
+        lib.cluster_faces(MODEL, &ClusterParams::default()).unwrap();
+        assert_eq!(person_of(&lib, stranger), Some(p));
+
+        lib.delete_face(ids["poster"][0]).unwrap();
+        assert_eq!(lib.face_stats(MODEL).unwrap().faces, 1);
+        assert!(lib.pending_face_jobs(MODEL, 10).unwrap().is_empty(), "a deleted face must not cause a rescan");
+        assert!(matches!(lib.delete_face(ids["poster"][0]), Err(Error::UnknownFace(_))));
+        assert!(matches!(lib.create_person(424_242, None), Err(Error::UnknownFace(_))));
+    }
+
+    #[test]
+    fn same_person_suggestions() {
+        let mut rng = Rng(41);
+        let a = rng.unit();
+        let a2 = rng.tilted(&a, 0.5); // the same person looking different (years apart, glasses...)
+        let b = rng.unit();
+        let mut photos: Vec<(String, Vec<NewFace>)> = Vec::new();
+        for i in 0..4 {
+            photos.push((format!("a{i}"), vec![face(rng.face_of(&a), 0.9)]));
+            photos.push((format!("x{i}"), vec![face(rng.face_of(&a2), 0.9)]));
+            photos.push((format!("b{i}"), vec![face(rng.face_of(&b), 0.9)]));
+        }
+        let refs: Vec<(&str, Vec<NewFace>)> = photos.iter().map(|(k, f)| (k.as_str(), f.clone())).collect();
+        let (mut lib, ids) = library_with(&refs);
+        let faces_of = |prefix: &str| (0..4).map(|i| ids[&format!("{prefix}{i}")][0]).collect::<Vec<_>>();
+        let p1 = make_person(&mut lib, &faces_of("a"), None);
+        let p2 = make_person(&mut lib, &faces_of("x"), None);
+        let p3 = make_person(&mut lib, &faces_of("b"), None);
+
+        let s = lib.merge_suggestions(MODEL, 10).unwrap();
+        assert_eq!(s.len(), 1, "only the split person: {s:?}");
+        assert_eq!((s[0].a.id, s[0].b.id), (p1.min(p2), p1.max(p2)));
+        assert!(s[0].score >= MERGE_SUGGESTION_MIN, "{s:?}");
+
+        // Hidden people are left out.
+        lib.set_person_hidden(p2, true).unwrap();
+        assert!(lib.merge_suggestions(MODEL, 10).unwrap().is_empty());
+        lib.set_person_hidden(p2, false).unwrap();
+
+        // Different names: the user already told them apart.
+        lib.rename_person(p1, Some("Asha")).unwrap();
+        lib.rename_person(p2, Some("Ravi")).unwrap();
+        assert!(lib.merge_suggestions(MODEL, 10).unwrap().is_empty());
+        // The same name twice: always asked.
+        lib.rename_person(p2, Some("asha")).unwrap();
+        assert_eq!(lib.merge_suggestions(MODEL, 10).unwrap().len(), 1);
+
+        // "No" is remembered, also after one of them is merged into someone else.
+        lib.dismiss_merge(p2, p1).unwrap();
+        assert!(lib.merge_suggestions(MODEL, 10).unwrap().is_empty());
+        lib.merge_people(p3, p2).unwrap(); // p3 is now "asha" too, but the answer was No
+        let not_same: Vec<(i64, i64)> = {
+            let mut stmt = lib.conn.prepare("SELECT a, b FROM person_not_same").unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(not_same, vec![(p1.min(p3), p1.max(p3))]);
+        assert!(lib.merge_suggestions(MODEL, 10).unwrap().is_empty());
+        assert!(matches!(lib.dismiss_merge(p1, 99_999), Err(Error::UnknownPerson(_))));
     }
 }
