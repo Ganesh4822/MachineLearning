@@ -2,6 +2,8 @@
 
 An offline Android gallery app with a Rust core. See [PLAN.md](PLAN.md) for the full plan.
 
+All paths and commands below are relative to this folder, `local-gallery/`.
+
 ## What works now (steps P0–P2)
 
 - **Photo grid** of everything on the phone, newest first, with day headers. Tap "N cols" to change the number of columns.
