@@ -1,0 +1,5 @@
+# Editor and OS clutter. Each project keeps its own .gitignore for build output.
+.DS_Store
+.idea/
+.vscode/
+*.iml
