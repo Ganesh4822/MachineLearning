@@ -1,0 +1,94 @@
+/* A piano's materials: black lacquer, ivory keys, red felt. */
+:root {
+  color-scheme: light dark;
+  --lacquer: #17141a;
+  --ivory: #fff6e6;
+  --felt: #c4122f;
+  --page: light-dark(#ffffff, #0f0d11);
+  --ink: light-dark(#17141a, #f6efe3);
+  --soft: light-dark(#655e6c, #aaa1b1);
+  --line: light-dark(#e6e1ea, #2e2934);
+  --in-tune: light-dark(#0a7665, #45d1b4);
+  --slightly-off: light-dark(#955100, #ffb454);
+  --off: light-dark(#c4122f, #ff7584);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+main { max-width: 720px; margin: 0 auto; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 34px; line-height: 1.1; letter-spacing: -0.02em; }
+h2 { font-size: 22px; line-height: 1.25; }
+
+button, .button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 20px;
+  border: 0; border-radius: 10px; background: light-dark(#efebf2, #2b2631); color: var(--ink);
+  font: 600 16px/1.2 system-ui, sans-serif; text-decoration: none; cursor: pointer; touch-action: manipulation;
+}
+button:disabled { opacity: 0.45; cursor: default; }
+.main { background: var(--felt); color: #fff; }
+.quiet { background: none; }
+:focus-visible { outline: 3px solid light-dark(#17141a, #fff6e6); outline-offset: 2px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* The dark area at the top of the home and range screens. */
+.stage { display: grid; gap: 18px; justify-items: start; padding: 28px 20px 24px; background: var(--lacquer); color: var(--ivory); }
+.stage p { max-width: 34em; color: #cfc5d3; }
+.stage strong { color: var(--ivory); }
+.stage .quiet { color: var(--ivory); }
+.stage :focus-visible { outline-color: var(--ivory); }
+.stage .reading { min-height: 60px; color: var(--ivory); font-size: 52px; font-weight: 700; line-height: 60px; letter-spacing: -0.02em; }
+.range { display: flex; align-items: center; justify-content: space-between; width: 100%; font-size: 18px; }
+.range .button { margin-right: -20px; text-decoration: underline; text-underline-offset: 4px; }
+
+.keyboard { display: block; width: 100%; }
+.key { transition: fill 0.08s; }
+.key.white { fill: #5b5463; }
+.key.white.lit { fill: var(--ivory); }
+.key.black { fill: #2b2631; stroke: var(--lacquer); stroke-width: 0.8; }
+.key.black.lit { fill: #17141a; }
+.key.now, .key.lit.now { fill: #ff4d62; }
+
+nav, .shortcut { padding: 24px 20px 40px; }
+.shortcut .buttons { margin-top: 14px; }
+.exercises { margin: 10px 0 0; padding: 0; list-style: none; }
+.exercises li + li { border-top: 1px solid var(--line); }
+.exercises a { display: flex; align-items: center; gap: 16px; padding: 14px 0; color: inherit; text-decoration: none; }
+.exercises strong, .exercises small { display: block; }
+.exercises strong { font-size: 18px; }
+.exercises small { color: var(--soft); font-size: 15px; }
+.shape { flex: none; width: 76px; border-radius: 8px; background: var(--lacquer); }
+.shape rect { fill: var(--ivory); }
+
+.bar { display: flex; align-items: center; gap: 4px; min-height: 60px; padding: 0 12px 0 0; }
+.bar h1 { flex: 1; font-size: 19px; letter-spacing: 0; }
+.bar .button { padding: 0 18px; font-size: 22px; }
+.stepper { display: flex; align-items: center; }
+.stepper button { min-width: 44px; min-height: 44px; padding: 0; font-size: 22px; }
+.stepper output { min-width: 48px; font-weight: 700; text-align: center; }
+
+.graph { display: block; width: 100%; height: clamp(260px, 46vh, 420px); background: var(--lacquer); }
+.panel { display: grid; gap: 18px; padding: 20px 20px 40px; }
+.panel p { margin-top: 4px; }
+.panel button { flex: 1 0 auto; }
+.panel .main { flex-basis: 100%; }
+@media (min-width: 560px) { .panel button, .panel .main { flex: none; } }
+.problem { color: var(--off); }
+.stage .problem { color: #ff9aa6; }
+.stage .problem:empty { display: none; }
+.hint { color: var(--soft); font-size: 14px; }
+
+.notes { margin: 0; padding: 0; list-style: none; }
+.notes li { display: grid; grid-template-columns: 44px minmax(60px, 1fr) minmax(130px, auto); align-items: center; gap: 14px; min-height: 44px; }
+.notes li + li { border-top: 1px solid var(--line); }
+.notes .in-tune { --tone: var(--in-tune); }
+.notes .slightly-off { --tone: var(--slightly-off); }
+.notes .off { --tone: var(--off); }
+.notes .missed { --tone: var(--soft); }
+.notes li > span:last-child { color: var(--tone); font-weight: 600; }
+/* Flat on the left, sharp on the right. The shaded middle is "in tune". */
+.meter { position: relative; height: 10px; border-radius: 5px; background: linear-gradient(to right, var(--line) 37.5%, light-dark(#bfe3db, #1f5a4f) 37.5% 62.5%, var(--line) 62.5%); }
+.meter i { position: absolute; top: -3px; width: 6px; height: 16px; margin-left: -3px; border-radius: 3px; background: var(--tone); }
+@media (prefers-reduced-motion: reduce) { .key { transition: none; } }
