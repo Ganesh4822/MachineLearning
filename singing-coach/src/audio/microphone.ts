@@ -36,7 +36,18 @@ export async function askForMicrophone(): Promise<void> {
   allowed = true;
 }
 
-const workletReady = new WeakMap<AudioContext, Promise<void>>();
+const recorders = new WeakMap<AudioContext, Promise<void>>();
+
+/** Fetch the part that records. Done ahead of time, the count-in can start as soon as the microphone is on. */
+export function loadRecorder(ctx: AudioContext): Promise<void> {
+  let loading = recorders.get(ctx);
+  if (!loading) {
+    loading = ctx.audioWorklet.addModule(workletUrl);
+    recorders.set(ctx, loading);
+    loading.catch(() => recorders.delete(ctx)); // so the next try starts afresh
+  }
+  return loading;
+}
 
 export class Microphone {
   readonly analyser: AnalyserNode;
@@ -59,8 +70,7 @@ export class Microphone {
   }
 
   static async open(ctx: AudioContext): Promise<Microphone> {
-    let ready = workletReady.get(ctx);
-    if (!ready) workletReady.set(ctx, (ready = ctx.audioWorklet.addModule(workletUrl)));
+    const ready = loadRecorder(ctx);
     const stream = await openStream();
     try {
       await ready;

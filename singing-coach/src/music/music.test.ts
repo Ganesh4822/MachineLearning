@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXERCISES, defaultStartingNote, fitsRange, startingNoteLimits, targetsFor, usesFlats } from "./exercises.ts";
+import { EXERCISES, beatLength, defaultStartingNote, fitsRange, startingNoteLimits, targetsFor, usesFlats } from "./exercises.ts";
 import { hzToMidi, midiToHz, noteName } from "./notes.ts";
 
 describe("notes", () => {
@@ -44,6 +44,15 @@ describe("exercises", () => {
       }
   });
 
+  it("keeps the tune the same at the slow speed", () => {
+    for (const exercise of EXERCISES) {
+      const [usual, slow] = [targetsFor(exercise, 60), targetsFor(exercise, 60, true)];
+      const ratio = beatLength(true) / beatLength(false);
+      expect(slow.map((t) => t.midi)).toEqual(usual.map((t) => t.midi));
+      slow.forEach((t, i) => expect(t.start).toBeCloseTo(usual[i]!.start * ratio));
+    }
+  });
+
   it("still gives a starting note when the exercise is wider than the range", () => {
     const narrow = { low: 50, high: 57 };
     const octave = EXERCISES.find((e) => e.id === "octave")!;
@@ -51,11 +60,11 @@ describe("exercises", () => {
     expect(defaultStartingNote(octave, narrow)).toBe(50);
   });
 
-  it("has no gaps between notes and never repeats a note back to back", () => {
+  it("leaves only the rests it means to, and never repeats a note back to back", () => {
     for (const exercise of EXERCISES) {
       const targets = targetsFor(exercise, 60);
       targets.slice(1).forEach((t, i) => {
-        expect(t.start).toBe(targets[i]!.end);
+        expect(t.start - targets[i]!.end).toBeCloseTo((exercise.rest ?? 0) * beatLength(false));
         expect(t.midi).not.toBe(targets[i]!.midi);
       });
     }

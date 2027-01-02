@@ -1,9 +1,10 @@
-import { SECONDS_PER_BEAT, type Target } from "../music/exercises.ts";
+import { shapesOf, type Shape } from "../coaching/shape.ts";
+import type { Target } from "../music/exercises.ts";
 import { analyse } from "../pitch/analyse.ts";
 import { scoreTake, type PitchFrame, type TakeResult } from "../scoring/score.ts";
 import { until } from "./context.ts";
 import { playNotes, type GuideNote } from "./guide.ts";
-import { Microphone, askForMicrophone } from "./microphone.ts";
+import { Microphone, askForMicrophone, loadRecorder } from "./microphone.ts";
 
 /** One go at an exercise. Times in `frames` are seconds from the start of the tune. */
 export interface Take {
@@ -13,6 +14,7 @@ export interface Take {
   before: number;
   frames: PitchFrame[];
   result: TakeResult;
+  shapes: (Shape | null)[];
 }
 
 /** What is happening. `start` is the moment on the audio clock when the tune begins. */
@@ -28,8 +30,8 @@ const BEFORE = 0.15;
 const AFTER = 0.6; // for people who come in late
 
 /** Three short notes on the first pitch: they give the speed and the note to start on. */
-const countIn = (midi: number): GuideNote[] =>
-  Array.from({ length: COUNT_IN_BEATS }, (_, i) => ({ midi, start: i * SECONDS_PER_BEAT, end: i * SECONDS_PER_BEAT + 0.25 }));
+const countIn = (midi: number, beat: number): GuideNote[] =>
+  Array.from({ length: COUNT_IN_BEATS }, (_, i) => ({ midi, start: i * beat, end: i * beat + 0.25 }));
 
 /** The delay between the app playing a sound and the speaker making it, so the picture matches what is heard. */
 const speakerDelay = (ctx: AudioContext) => ctx.outputLatency || 0;
@@ -38,9 +40,10 @@ const speakerDelay = (ctx: AudioContext) => ctx.outputLatency || 0;
  * Play the tune, count in, record, and judge. The tune and the singing never overlap, so the microphone
  * can't mistake the app's own notes for the singer.
  */
-export async function recordTake(ctx: AudioContext, targets: Target[], options: { hearFirst: boolean; signal: AbortSignal }, progress: TakeProgress): Promise<Take> {
-  const { signal } = options;
+export async function recordTake(ctx: AudioContext, targets: Target[], options: { beat: number; hearFirst: boolean; signal: AbortSignal }, progress: TakeProgress): Promise<Take> {
+  const { beat, signal } = options;
   const length = targets.at(-1)!.end;
+  void loadRecorder(ctx);
   await askForMicrophone();
   signal.throwIfAborted();
 
@@ -57,8 +60,8 @@ export async function recordTake(ctx: AudioContext, targets: Target[], options: 
   try {
     signal.throwIfAborted();
     const first = ctx.currentTime + 0.15;
-    const stop = playNotes(ctx, countIn(targets[0]!.midi), first, 0.35);
-    const start = first + COUNT_IN_BEATS * SECONDS_PER_BEAT + speakerDelay(ctx);
+    const stop = playNotes(ctx, countIn(targets[0]!.midi, beat), first, 0.35);
+    const start = first + COUNT_IN_BEATS * beat + speakerDelay(ctx);
     progress.ready(start, mic);
     await until(ctx, start, signal).finally(stop);
     progress.singing();
@@ -71,5 +74,6 @@ export async function recordTake(ctx: AudioContext, targets: Target[], options: 
   progress.checking();
   const frames = (await analyse(samples, ctx.sampleRate)).map((f) => ({ ...f, time: f.time - BEFORE }));
   signal.throwIfAborted();
-  return { samples, sampleRate: ctx.sampleRate, before: BEFORE, frames, result: scoreTake(frames, targets) };
+  const result = scoreTake(frames, targets);
+  return { samples, sampleRate: ctx.sampleRate, before: BEFORE, frames, result, shapes: shapesOf(frames, result) };
 }

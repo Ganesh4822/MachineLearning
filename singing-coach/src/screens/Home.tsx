@@ -1,25 +1,23 @@
-import { EXERCISES, fitsRange, span, targetsFor, type Exercise, type VoiceRange } from "../music/exercises.ts";
+import { practiseNext } from "../coaching/next.ts";
+import { EXERCISES, findExercise, fitsRange, type Setup, type VoiceRange } from "../music/exercises.ts";
 import { noteName } from "../music/notes.ts";
+import type { SavedTake } from "../saved/store.ts";
+import { ExerciseRow } from "./ExerciseRow.tsx";
 import { Keyboard } from "./Keyboard.tsx";
 
 const LOW_VOICE: VoiceRange = { low: 43, high: 62 }; // G2 to D4
 const HIGH_VOICE: VoiceRange = { low: 57, high: 76 }; // A3 to E5
 
-function Shape({ exercise }: { exercise: Exercise }) {
-  const targets = targetsFor(exercise, 0);
-  const end = targets.at(-1)!.end;
-  const tall = Math.max(4, span(exercise));
-  const lowest = (Math.min(...exercise.steps) + Math.max(...exercise.steps) - tall) / 2;
-  return (
-    <svg className="shape" viewBox="0 0 64 36" aria-hidden="true">
-      {targets.map((t) => (
-        <rect key={t.start} x={(t.start / end) * 62 + 1} y={29 - ((t.midi - lowest) / tall) * 25} width={((t.end - t.start) / end) * 62 - 1.5} height={5} rx={2} />
-      ))}
-    </svg>
-  );
+interface Props {
+  range: VoiceRange | null;
+  /** Null until they have been read. */
+  takes: SavedTake[] | null;
+  onChoose(range: VoiceRange): void;
+  onPractise(setup: Setup): void;
 }
 
-export function Home({ range, onChoose }: { range: VoiceRange | null; onChoose: (range: VoiceRange) => void }) {
+export function Home({ range, takes, onChoose, onPractise }: Props) {
+  const suggestion = range && takes && practiseNext(takes, range);
   return (
     <main>
       <section className="stage">
@@ -40,18 +38,24 @@ export function Home({ range, onChoose }: { range: VoiceRange | null; onChoose: 
         )}
       </section>
 
+      {suggestion && (
+        <section className="next">
+          <h2>Practise next</h2>
+          <button className="go" onClick={() => onPractise(suggestion.next)}>
+            <ExerciseRow exercise={findExercise(suggestion.next.exercise)!} note={suggestion.why} />
+          </button>
+          {takes.length > 0 && <a className="button" href="#progress">See your progress</a>}
+        </section>
+      )}
+
       {range ? (
         <nav aria-label="Exercises">
-          <h2>Pick an exercise</h2>
+          <h2>All exercises</h2>
           <ul className="exercises">
             {EXERCISES.map((exercise) => (
               <li key={exercise.id}>
                 <a href={`#${exercise.id}`}>
-                  <Shape exercise={exercise} />
-                  <span>
-                    <strong>{exercise.name}</strong>
-                    <small>{fitsRange(exercise, range) ? exercise.about : "Wider than your range"}</small>
-                  </span>
+                  <ExerciseRow exercise={exercise} note={fitsRange(exercise, range) ? exercise.about : "Wider than your range"} />
                 </a>
               </li>
             ))}
