@@ -16,6 +16,7 @@
     "e2e": "vite build && node e2e/run.ts"
   },
   "dependencies": {
+    "idb": "^8.0.4",
     "onnxruntime-web": "^1.31.1",
     "pitchy": "^4.1.0",
     "react": "^19.3.1",

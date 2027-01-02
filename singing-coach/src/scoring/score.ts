@@ -13,6 +13,8 @@ export interface NoteResult {
   verdict: Verdict;
   /** How far the held part of the note was from the target. 100 = a semitone, negative = flat. Null if missed. */
   cents: number | null;
+  /** When it was really sung, in seconds from the start of the tune. Null if missed. */
+  sung: { start: number; end: number } | null;
 }
 
 export interface TakeResult {
@@ -25,7 +27,9 @@ export const IN_TUNE_CENTS = 25;
 export const SLIGHTLY_OFF_CENTS = 50; // beyond this the note is nearer to a different piano key
 
 /** Seconds between pitch readings, for turning a count of readings into a length of time. */
-const FRAME = 0.016;
+export const FRAME = 0.016;
+/** Readings in one wave of ordinary vibrato. Averaging over this many evens it out. */
+export const ONE_WAVE = 12;
 const SHORTEST_NOTE = 0.13;
 
 /*
@@ -74,7 +78,7 @@ function align(frames: PitchFrame[], targets: Target[], shift: number): Alignmen
 
   const previous: Int32Array[] = [];
   for (let n = 1; n < targets.length; n++) {
-    const length = targets[n - 1]!.end - targets[n - 1]!.start;
+    const length = targets[n]!.start - targets[n - 1]!.start;
     const fit = misfit[n - 1]!;
     const next = new Float64Array(total).fill(Infinity);
     const from = new Int32Array(total);
@@ -122,25 +126,31 @@ export function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+export const average = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;
+
+/** The average of the values around one of them. */
+export const smoothed = (values: number[], width: number, i: number) => average(values.slice(Math.max(0, i - (width >> 1)), i + (width >> 1) + 1));
+
 /** The pitch of the settled part of a note, skipping the slide in and the fall-off at the end. */
 function heldPitch(readings: PitchFrame[]): number | null {
   if (readings.length * FRAME < SHORTEST_NOTE) return null;
   const first = readings[0]!.time;
   const length = readings.at(-1)!.time - first;
   const held = readings.filter((r) => r.time >= first + length * 0.25 && r.time <= first + length * 0.9).map((r) => r.midi!);
-  // The median ignores stray readings; averaging what lies around it evens out vibrato.
   const middle = median(held);
-  const near = held.filter((m) => Math.abs(m - middle) <= 0.8);
-  return near.reduce((sum, m) => sum + m, 0) / near.length;
+  const near = held.filter((m) => Math.abs(m - middle) <= 1.5); // the others are stray readings
+  // Evening out the vibrato first matters on short notes, which don't hold a whole number of waves.
+  return median(near.map((_, i) => smoothed(near, ONE_WAVE, i)));
 }
 
 /** Judge a take: how far was each note from the one that was asked for? */
 export function scoreTake(frames: PitchFrame[], targets: Target[]): TakeResult {
-  const missed = { notes: targets.map((target) => ({ target, verdict: "missed" as const, cents: null })), octaves: 0 };
+  const missed = { notes: targets.map((target) => ({ target, verdict: "missed" as const, cents: null, sung: null })), octaves: 0 };
   if (frames.filter((f) => f.midi !== null).length * FRAME < SHORTEST_NOTE) return missed;
 
   const starts = bestAlignment(frames, targets);
-  const pitches = targets.map((_, n) => heldPitch(frames.slice(starts[n], starts[n + 1]).filter((f) => f.midi !== null)));
+  const readings = targets.map((_, n) => frames.slice(starts[n], starts[n + 1]).filter((f) => f.midi !== null));
+  const pitches = readings.map(heldPitch);
   const errors = pitches.flatMap((p, n) => (p === null ? [] : [p - targets[n]!.midi]));
   if (errors.length === 0) return missed;
 
@@ -152,10 +162,11 @@ export function scoreTake(frames: PitchFrame[], targets: Target[]): TakeResult {
     octaves,
     notes: targets.map((target, n) => {
       const pitch = pitches[n]!;
-      if (pitch === null) return { target, verdict: "missed", cents: null };
+      if (pitch === null) return { target, verdict: "missed", cents: null, sung: null };
       const cents = Math.round((pitch - target.midi - octaves * 12) * 100);
       const off = Math.abs(cents);
-      return { target, cents, verdict: off <= IN_TUNE_CENTS ? "in-tune" : off <= SLIGHTLY_OFF_CENTS ? "slightly-off" : "off" };
+      const sung = { start: readings[n]![0]!.time, end: readings[n]!.at(-1)!.time };
+      return { target, cents, sung, verdict: off <= IN_TUNE_CENTS ? "in-tune" : off <= SLIGHTLY_OFF_CENTS ? "slightly-off" : "off" };
     }),
   };
 }

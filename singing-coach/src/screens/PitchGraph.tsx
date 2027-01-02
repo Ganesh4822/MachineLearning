@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { SECONDS_PER_BEAT, type Target } from "../music/exercises.ts";
+import type { Target } from "../music/exercises.ts";
 import { isBlackKey, noteName } from "../music/notes.ts";
 import { IN_TUNE_CENTS, type NoteResult, type PitchFrame, type Verdict } from "../scoring/score.ts";
 
@@ -18,7 +18,8 @@ interface Props {
   /** What to draw now. Called for every screen refresh while `moving`. */
   look: () => Moment;
   moving: boolean;
-  countIn?: boolean;
+  /** Seconds per beat, to show the beats left before singing starts. */
+  countIn?: number;
   label: string;
 }
 
@@ -175,7 +176,7 @@ export function PitchGraph({ targets, flats, results, octaves = 0, look, moving,
       }
 
       if (countIn && time !== null && time < 0) {
-        const beats = Math.ceil(-time / SECONDS_PER_BEAT);
+        const beats = Math.ceil(-time / countIn);
         g.textAlign = "center";
         g.fillStyle = IVORY;
         font(Math.min(120, height * 0.4), 700);

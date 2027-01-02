@@ -51,30 +51,46 @@ button:disabled { opacity: 0.45; cursor: default; }
 .key.black.lit { fill: #17141a; }
 .key.now, .key.lit.now { fill: #ff4d62; }
 
-nav, .shortcut { padding: 24px 20px 40px; }
+nav, .shortcut, .takes { padding: 24px 20px 40px; }
 .shortcut .buttons { margin-top: 14px; }
 .exercises { margin: 10px 0 0; padding: 0; list-style: none; }
 .exercises li + li { border-top: 1px solid var(--line); }
 .exercises a { display: flex; align-items: center; gap: 16px; padding: 14px 0; color: inherit; text-decoration: none; }
-.exercises strong, .exercises small { display: block; }
-.exercises strong { font-size: 18px; }
-.exercises small { color: var(--soft); font-size: 15px; }
+.exercises strong, .go strong, .takes strong { display: block; font-size: 18px; line-height: 1.3; }
+small { display: block; color: var(--soft); font-size: 15px; font-weight: 400; line-height: 1.4; }
 .shape { flex: none; width: 76px; border-radius: 8px; background: var(--lacquer); }
 .shape rect { fill: var(--ivory); }
 
-.bar { display: flex; align-items: center; gap: 4px; min-height: 60px; padding: 0 12px 0 0; }
+/* A suggestion to press. */
+.next { display: grid; gap: 12px; padding: 24px 20px 4px; }
+.next h2 { margin-bottom: 2px; }
+.go { justify-content: flex-start; gap: 14px; width: 100%; padding: 8px 16px 8px 8px; text-align: left; }
+
+.bar { display: flex; align-items: center; gap: 4px; min-height: 60px; padding: 0 20px 0 0; }
 .bar h1 { flex: 1; font-size: 19px; letter-spacing: 0; }
 .bar .button { padding: 0 18px; font-size: 22px; }
+.bar p { color: var(--soft); font-size: 15px; }
+.settings { display: flex; align-items: center; justify-content: space-between; padding: 0 20px 8px; }
+.settings label { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; cursor: pointer; }
+.settings input { width: 22px; height: 22px; margin: 0; accent-color: var(--felt); }
 .stepper { display: flex; align-items: center; }
+.stepper span { margin-right: 12px; color: var(--soft); }
 .stepper button { min-width: 44px; min-height: 44px; padding: 0; font-size: 22px; }
 .stepper output { min-width: 48px; font-weight: 700; text-align: center; }
 
 .graph { display: block; width: 100%; height: clamp(260px, 46vh, 420px); background: var(--lacquer); }
-.panel { display: grid; gap: 18px; padding: 20px 20px 40px; }
+.panel { display: flex; flex-direction: column; gap: 18px; padding: 20px 20px 40px; }
 .panel p { margin-top: 4px; }
-.panel button { flex: 1 0 auto; }
-.panel .main { flex-basis: 100%; }
-@media (min-width: 560px) { .panel button, .panel .main { flex: none; } }
+.buttons button { flex: 1 0 auto; }
+/* Fades out at the top. Chrome also draws stray lines around a solid sticky box on some phones. */
+.action { position: sticky; bottom: 0; margin: -18px -20px -8px; padding: 18px 20px 8px; background: linear-gradient(transparent, var(--page) 14px); }
+.action .main { width: 100%; }
+@media (min-width: 560px) { .buttons button { flex: none; } .action .main { width: auto; min-width: 200px; } }
+.tips { display: grid; gap: 22px; }
+.tips h3 { margin: 0; font-size: 18px; line-height: 1.3; }
+.tips .go { margin-top: 12px; }
+.confirm .buttons { margin-top: 12px; }
+.delete { align-self: start; padding: 0; color: var(--off); }
 .problem { color: var(--off); }
 .stage .problem { color: #ff9aa6; }
 .stage .problem:empty { display: none; }
@@ -91,4 +107,27 @@ nav, .shortcut { padding: 24px 20px 40px; }
 /* Flat on the left, sharp on the right. The shaded middle is "in tune". */
 .meter { position: relative; height: 10px; border-radius: 5px; background: linear-gradient(to right, var(--line) 37.5%, light-dark(#bfe3db, #1f5a4f) 37.5% 62.5%, var(--line) 62.5%); }
 .meter i { position: absolute; top: -3px; width: 6px; height: 16px; margin-left: -3px; border-radius: 3px; background: var(--tone); }
+
+.takes select { width: 100%; min-height: 48px; margin-top: 12px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: inherit; font: inherit; }
+.takes ul { margin: 4px 0 16px; padding: 0; list-style: none; }
+.takes li + li { border-top: 1px solid var(--line); }
+.takes li a { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; color: inherit; text-decoration: none; }
+.takes .hint { margin: 16px 0 8px; }
+
+/* The same dark ground and colours as the pitch graph: ivory is your voice, green is in tune. */
+.chart { margin: 12px -20px 0; padding: 14px 16px 6px 14px; background: var(--lacquer); color: #cfc5d3; }
+.chart figcaption { min-height: 52px; font-size: 15px; } /* room for two lines, so the chart never jumps */
+.chart strong { display: inline; color: var(--ivory); font-size: inherit; }
+.chart svg { display: block; touch-action: pan-y; }
+.chart :focus-visible { outline-color: var(--ivory); }
+.chart text { fill: #aaa1b1; font: 12px system-ui, sans-serif; }
+.chart .band { fill: #12443c; }
+.chart .good { fill: #cfe9e2; }
+.chart .grid { stroke: #37313e; }
+.chart .cross { stroke: #aaa1b1; }
+.chart .dot { fill: #9a91a4; stroke: var(--lacquer); stroke-width: 1.5; }
+.chart .dot.chosen { fill: #ff4d62; }
+.chart .average { fill: none; stroke: var(--ivory); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.chart .end { fill: var(--ivory); stroke: var(--lacquer); stroke-width: 2; }
+.chart .latest { fill: var(--ivory); font-size: 16px; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .key { transition: none; } }

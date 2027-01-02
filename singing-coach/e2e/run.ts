@@ -1,13 +1,15 @@
 // Uses the built app the way a person would, in a phone-sized Chromium, with a simulated singer on the
 // browser's microphone. Run it with `npm run e2e`; it needs Playwright (see the README). Words after it pick
 // checks by name (`npm run e2e -- flat`), and SHOTS=<folder> saves a picture of every screen.
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { preview } from "vite";
-import { EXERCISES, defaultStartingNote, targetsFor } from "../src/music/exercises.ts";
+import { Worker } from "node:worker_threads";
+import { beatLength, defaultStartingNote, findExercise, targetsFor } from "../src/music/exercises.ts";
 import type { PitchFrame } from "../src/scoring/score.ts";
+import { perform } from "../test/perform.ts";
 import { sing, type Singer } from "../test/singer.ts";
 import { voice } from "../test/voice.ts";
 
@@ -38,15 +40,11 @@ function saveWav(name: string, samples: Float32Array): string {
   return path;
 }
 
-const tune = (id: string) => {
-  const exercise = EXERCISES.find((e) => e.id === id)!;
-  return targetsFor(exercise, defaultStartingNote(exercise, RANGE));
-};
-
 /** The microphone opens just before the three-beat count-in, so the singer waits for that long first. */
-function singer(name: string, id: string, how: Singer): string {
-  const frames = sing(tune(id), how);
-  const wait = Math.round((2.4 + frames[0]!.time) * SAMPLE_RATE);
+function singer(name: string, id: string, how: Singer, slow = false): string {
+  const exercise = findExercise(id)!;
+  const frames = sing(targetsFor(exercise, defaultStartingNote(exercise, RANGE), slow), how);
+  const wait = Math.round((3 * beatLength(slow) + 0.15 + frames[0]!.time) * SAMPLE_RATE);
   const sound = voice(frames, SAMPLE_RATE);
   const all = new Float32Array(wait + sound.length);
   all.set(sound, wait);
@@ -55,7 +53,16 @@ function singer(name: string, id: string, how: Singer): string {
 
 type Page = import("playwright").Page;
 
-async function withSinger(name: string, wav: string, use: (page: Page, shot: (moment: string) => Promise<void>) => Promise<void>, { range = true, allowed = true } = {}) {
+interface Browser {
+  /** Whether the singer's range is already known. */
+  range?: boolean;
+  /** Whether the browser allows the microphone. */
+  microphone?: boolean;
+  /** Whether the browser lets the page save anything. */
+  saving?: boolean;
+}
+
+async function withSinger(name: string, wav: string, use: (page: Page, shot: (moment: string) => Promise<void>) => Promise<void>, { range = true, microphone: allowed = true, saving = true }: Browser = {}) {
   const browser = await chromium.launch({
     args: [
       `--use-fake-ui-for-media-stream${allowed ? "" : "=deny"}`, // answers the permission question for us
@@ -67,6 +74,13 @@ async function withSinger(name: string, wav: string, use: (page: Page, shot: (mo
   try {
     const context = await browser.newContext({ ...devices["Pixel 7"], permissions: allowed ? ["microphone"] : [], colorScheme: name.length % 2 ? "dark" : "light" });
     if (range) await context.addInitScript((r) => localStorage.setItem("singing-coach.range", r), JSON.stringify(RANGE));
+    if (!saving)
+      await context.addInitScript(() => {
+        const refuse = () => {
+          throw new DOMException("Blocked", "SecurityError");
+        };
+        Object.defineProperty(window, "indexedDB", { get: refuse });
+      });
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -85,8 +99,9 @@ const expect = (what: string, actual: unknown, wanted: boolean) => {
   if (!wanted) throw new Error(`${what}: got ${JSON.stringify(actual)}`);
 };
 
-async function practise(page: Page, id: string, shot: (moment: string) => Promise<void>) {
+async function practise(page: Page, id: string, shot: (moment: string) => Promise<void>, { slow = false } = {}) {
   await page.click(`a[href="#${id}"]`);
+  if (slow) await page.check("text=Slow");
   await shot("start");
   await page.click("button:text-is('Start')");
   await page.waitForSelector("text=Get ready");
@@ -100,15 +115,43 @@ async function practise(page: Page, id: string, shot: (moment: string) => Promis
   return {
     headline: await page.locator(".panel h2").innerText(),
     detail: await page.locator(".panel h2 + p").allInnerTexts().then((t) => t[0] ?? ""),
+    tips: await page.locator(".tips h3").allInnerTexts(),
     notes: await page.locator(".notes li > span:last-child").allInnerTexts(),
   };
+}
+
+const title = (page: Page) => page.locator("h1").innerText();
+
+/** The recordings in the browser's database. They are saved just after the result appears, so this waits for the first one. */
+async function recordings(page: Page): Promise<{ seconds: number; loudest: number }[]> {
+  const read = () =>
+    page.evaluate(
+      () =>
+        new Promise<{ seconds: number; loudest: number }[]>((done) => {
+          const opening = indexedDB.open("singing-coach");
+          opening.onsuccess = () => {
+            const reading = opening.result.transaction("recordings").objectStore("recordings").getAll();
+            reading.onsuccess = () => {
+              const all = reading.result as { samples: Int16Array; sampleRate: number }[];
+              done(all.map(({ samples, sampleRate }) => ({ seconds: samples.length / sampleRate, loudest: Math.max(...samples.filter((_, i) => i % 50 === 0)) })));
+              opening.result.close();
+            };
+          };
+        }),
+    );
+  for (let tries = 0; tries < 20; tries++) {
+    const found = await read();
+    if (found.length > 0) return found;
+    await page.waitForTimeout(100);
+  }
+  return [];
 }
 
 const checks: Record<string, () => Promise<void>> = {
   "good singing is called in tune": () =>
     withSinger("in-tune", singer("in-tune", "five-notes", { late: 0.1 }), async (page, shot) => {
       const seen = await practise(page, "five-notes", shot);
-      expect("headline", seen, seen.headline === "All 9 notes in tune");
+      expect("result", seen, seen.headline === "All 9 notes in tune" && seen.tips.join() === "Nothing to fix. What next?");
       await page.click("text=Hear yourself");
       await page.waitForTimeout(1500);
       await shot("replay");
@@ -120,13 +163,110 @@ const checks: Record<string, () => Promise<void>> = {
       await page.waitForSelector("button:text-is('Start')");
     }),
 
-  "singing flat on purpose shows up as flat": () =>
+  "singing flat on purpose shows up as flat, with an exercise for it": () =>
     withSinger("flat", singer("flat", "three-notes", { cents: -40, late: 0.1 }), async (page, shot) => {
       const seen = await practise(page, "three-notes", shot);
-      expect("result", seen, seen.headline === "0 of 5 notes in tune" && /flat.*about (35|40|45) cents/.test(seen.detail));
+      expect("result", seen, seen.headline === "0 of 5 notes in tune" && seen.tips.join() === "A little flat all the way through");
       const cents = seen.notes.map((n) => Number(/^(\d+) cents flat$/.exec(n)?.[1]));
       expect("notes", seen.notes, cents.length === 5 && cents.every((c) => Math.abs(c - 40) <= 10));
+      await page.click(".tips .go");
+      await page.waitForSelector("button:text-is('Start')");
+      expect("the tip's exercise", await title(page), (await title(page)) === "Hold one note");
     }),
+
+  "sliding into notes is noticed": () =>
+    withSinger("slides", singer("slides", "five-notes", { slide: 0.35, late: 0.1 }), async (page, shot) => {
+      const seen = await practise(page, "five-notes", shot);
+      expect("result", seen, seen.tips.join() === "You slid into your notes");
+    }),
+
+  "a long note that sags gets a tip about breath": () =>
+    withSinger("sags", singer("sags", "hold", { drift: -90, late: 0.1 }), async (page, shot) => {
+      const seen = await practise(page, "hold", shot);
+      expect("result", seen, seen.tips.join() === "Your long note sank");
+      const tip = await page.locator(".tips p").innerText();
+      expect("tip", tip, /^It dropped about (75|80|85|90) cents .* breath/.test(tip)); // less would mean part of the note is missing
+    }),
+
+  "the slow speed works from start to finish": () =>
+    withSinger("slow", singer("slow", "three-notes", { cents: [0, 0, 40, 0, 0], late: 0.1 }, true), async (page, shot) => {
+      const seen = await practise(page, "three-notes", shot, { slow: true });
+      expect("result", seen, seen.headline === "4 of 5 notes in tune" && /sharp$/.test(seen.notes[2]!));
+    }),
+
+  "a take is still there after a reload, and can be played and deleted": () =>
+    withSinger("saved", singer("saved", "three-notes", { cents: [0, 0, -45, 0, 0], late: 0.1 }), async (page, shot) => {
+      const seen = await practise(page, "three-notes", shot);
+      const sound = await recordings(page);
+      expect("the saved sound", sound, sound.length === 1 && sound[0]!.seconds > 4 && sound[0]!.loudest > 1000);
+      await page.goto(`${url}#progress`);
+      await page.reload();
+      await page.waitForSelector("text=Too early to tell");
+      await page.click(`.takes li:has-text("${seen.headline}")`);
+      await page.waitForSelector("text=Sing this one again");
+      const again = { headline: await page.locator(".panel h2").innerText(), notes: await page.locator(".notes li > span:last-child").allInnerTexts() };
+      expect("the same result", again, again.headline === seen.headline && again.notes.join() === seen.notes.join());
+      await page.click("text=Hear yourself");
+      await page.waitForTimeout(1500);
+      await shot("opened");
+      await page.click("text=Delete this take");
+      await page.click("button:text-is('Delete')");
+      await page.waitForSelector("text=Nothing here yet");
+      await page.reload();
+      await page.waitForSelector("text=Nothing here yet");
+    }),
+
+  "progress shows up once there is some": () =>
+    withSinger("progress", saveWav("progress", new Float32Array(SAMPLE_RATE)), async (page, shot) => {
+      const ups = [4, -6, 7, -2, -8, 5, 1, -5, 8, -7, 2, 3];
+      const takes = ups.map((up, i) => ({ ...perform("three-notes", { cents: 62 - 4 * i + up }, { startingNote: 48 }), when: Date.UTC(2026, 11, 1 + i, 18, 30) }));
+      await page.evaluate(
+        (all) =>
+          new Promise<void>((done) => {
+            const opening = indexedDB.open("singing-coach");
+            opening.onsuccess = () => {
+              const writing = opening.result.transaction("takes", "readwrite");
+              for (const take of all) writing.objectStore("takes").put(take);
+              writing.oncomplete = () => done();
+            };
+          }),
+        takes,
+      );
+      await page.goto(`${url}#progress`);
+      await page.reload();
+      await page.waitForSelector("text=You’re getting closer to the notes");
+      await shot("better");
+      const dots = await page.locator(".chart .dot").count();
+      expect("dots", dots, dots === 12);
+      await page.focus(".chart svg");
+      await page.keyboard.press("ArrowRight");
+      const first = await page.locator(".chart figcaption").innerText();
+      expect("the first dot", first, /^6\d cents off on.*\s0 of 5 notes in tune$/.test(first));
+      await page.tap(".chart svg", { position: { x: 330, y: 100 } });
+      const last = await page.locator(".chart figcaption").innerText();
+      expect("the last dot", last, /^2\d cents off on/.test(last));
+      const lead = page.locator(".next .go");
+      expect("what keeps coming up", await lead.allInnerTexts(), /flat|sharp/.test(await lead.first().innerText()));
+      await page.click("text=Delete all takes");
+      await page.click("button:text-is('Keep')");
+      expect("takes kept", await page.locator(".takes li").count(), (await page.locator(".takes li").count()) === 12);
+      await page.click("text=Delete all takes");
+      await page.click("button:text-is('Delete')");
+      await page.waitForSelector("text=Nothing here yet");
+      await page.reload();
+      await page.waitForSelector("text=Nothing here yet");
+    }),
+
+  "it all works, and says so, when the browser won't save anything": () =>
+    withSinger("unsaved", singer("unsaved", "hold", { late: 0.1 }), async (page, shot) => {
+      const seen = await practise(page, "hold", shot);
+      expect("result", seen, seen.headline === "In tune");
+      await page.goBack();
+      await page.click("text=See your progress");
+      await page.waitForSelector("text=your takes will be gone when you close this page");
+      await page.click(".takes li a");
+      await page.waitForSelector("text=Hear yourself");
+    }, { saving: false }),
 
   "each mistake lands on the right note": () =>
     withSinger("mixed", singer("mixed", "five-notes", { cents: [0, -35, 0, 45, 0, -200, 0, 30, 0], late: 0.25 }), async (page, shot) => {
@@ -180,12 +320,12 @@ const checks: Record<string, () => Promise<void>> = {
       await page.waitForSelector("text=The microphone is blocked");
       await shot("message");
       await page.goBack();
-      await page.waitForSelector("text=Pick an exercise");
-    }, { allowed: false }),
+      await page.waitForSelector("text=All exercises");
+    }, { microphone: false }),
 };
 
-const server = await preview({ root: new URL("..", import.meta.url).pathname, preview: { port: 4179 }, logLevel: "error" });
-const url = server.resolvedUrls!.local[0]!;
+const server = new Worker(new URL("server.ts", import.meta.url));
+const [url] = (await once(server, "message")) as [string];
 const wanted = Object.entries(checks).filter(([name]) => process.argv.slice(2).every((word) => name.includes(word)));
 let failed = 0;
 // A few at a time: each one plays in real time, and too many at once would make the sound stutter.
@@ -201,7 +341,7 @@ const next = async () => {
     }
   }
 };
-await Promise.all([next(), next(), next(), next()]);
-await server.close();
+await Promise.all([next(), next(), next()]);
+await server.terminate();
 rmSync(work, { recursive: true });
 process.exit(failed ? 1 : 0);
