@@ -25,6 +25,10 @@ export const HABITS: Record<Problem, string> = {
   fading: "Your long notes sank",
   climbing: "Your long notes crept up",
   rushing: "You rushed",
+  "wrong-key": "You sang in another key than the band",
+  behind: "You were behind the music",
+  ahead: "You were ahead of the music",
+  "hard-line": "One line gave you trouble",
 };
 
 const RECENT = 6;
@@ -44,8 +48,8 @@ export function habitsIn(takes: Performance[], range: VoiceRange): Habit[] {
   takes.toReversed().forEach((take, age) => {
     for (const { problem, size, next } of coach(take, range)) {
       // With nothing better to practise, go back to what was being sung.
-      const { exercise, startingNote, slow } = take;
-      const habit = habits.get(problem) ?? { problem, times: 0, weight: 0, last: take, next: next ?? { exercise, startingNote, slow } };
+      const { exercise, startingNote, slow, line } = take;
+      const habit = habits.get(problem) ?? { problem, times: 0, weight: 0, last: take, next: next ?? { exercise, startingNote, slow, ...(line !== undefined && { line }) } };
       habits.set(problem, { ...habit, times: habit.times + 1, weight: habit.weight + size * 0.8 ** age });
     }
   });

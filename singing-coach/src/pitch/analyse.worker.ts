@@ -1,6 +1,6 @@
 import * as ort from "onnxruntime-web/wasm";
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
-import { detectPitch } from "./swift-f0/detect.ts";
+import { readPitch } from "./swift-f0/detect.ts";
 import modelData from "./swift-f0/model.onnx?url&inline";
 
 ort.env.wasm.numThreads = 1; // more would need special server headers, and one is fast enough
@@ -13,7 +13,7 @@ session.catch(() => {}); // reported when the first recording arrives
 
 self.onmessage = async ({ data }: MessageEvent<{ id: number; samples: Float32Array }>) => {
   try {
-    self.postMessage({ id: data.id, frames: await detectPitch(await session, ort.Tensor, data.samples) });
+    self.postMessage({ id: data.id, readings: await readPitch(await session, ort.Tensor, data.samples) });
   } catch (error) {
     self.postMessage({ id: data.id, error: String(error) });
   }

@@ -21,16 +21,34 @@ export interface TakeResult {
   notes: NoteResult[];
   /** Whole octaves the singer was away from the written notes. Singing an octave lower is not a mistake. */
   octaves: number;
+  /** How far behind the music, in seconds, or ahead of it if negative. Only for songs, which are sung along with a band. */
+  late?: number;
 }
 
 export const IN_TUNE_CENTS = 25;
 export const SLIGHTLY_OFF_CENTS = 50; // beyond this the note is nearer to a different piano key
 
+const QUICK = 0.35; // seconds
+/** The voice barely lands on a quick note before it has to leave again, so those get twice the room. */
+export const room = ({ start, end }: Target) => (end - start < QUICK ? 2 : 1);
+
+function judge(cents: number, target: Target): Verdict {
+  const off = Math.abs(cents) / room(target);
+  return off <= IN_TUNE_CENTS ? "in-tune" : off <= SLIGHTLY_OFF_CENTS ? "slightly-off" : "off";
+}
+
+/** What became of one note: how it was held, compared with what was asked for in the octave it was sung in. */
+export function resultOf(target: Target, readings: PitchFrame[], pitch: number | null, octaves: number): NoteResult {
+  if (pitch === null) return { target, verdict: "missed", cents: null, sung: null };
+  const cents = Math.round((pitch - target.midi - octaves * 12) * 100);
+  return { target, cents, verdict: judge(cents, target), sung: { start: readings[0]!.time, end: readings.at(-1)!.time } };
+}
+
 /** Seconds between pitch readings, for turning a count of readings into a length of time. */
 export const FRAME = 0.016;
 /** Readings in one wave of ordinary vibrato. Averaging over this many evens it out. */
 export const ONE_WAVE = 12;
-const SHORTEST_NOTE = 0.13;
+export const SHORTEST_NOTE = 0.13;
 
 /*
  * Lining the singing up with the tune.
@@ -132,15 +150,19 @@ export const average = (values: number[]) => values.reduce((sum, x) => sum + x, 
 export const smoothed = (values: number[], width: number, i: number) => average(values.slice(Math.max(0, i - (width >> 1)), i + (width >> 1) + 1));
 
 /** The pitch of the settled part of a note, skipping the slide in and the fall-off at the end. */
-function heldPitch(readings: PitchFrame[]): number | null {
-  if (readings.length * FRAME < SHORTEST_NOTE) return null;
+export function heldPitch(readings: PitchFrame[], shortest = SHORTEST_NOTE): number | null {
+  if (readings.length * FRAME < shortest) return null;
   const first = readings[0]!.time;
   const length = readings.at(-1)!.time - first;
-  const held = readings.filter((r) => r.time >= first + length * 0.25 && r.time <= first + length * 0.9).map((r) => r.midi!);
-  const middle = median(held);
-  const near = held.filter((m) => Math.abs(m - middle) <= 1.5); // the others are stray readings
-  // Evening out the vibrato first matters on short notes, which don't hold a whole number of waves.
-  return median(near.map((_, i) => smoothed(near, ONE_WAVE, i)));
+  const settled = readings.filter((r) => r.time >= first + length * 0.25 && r.time <= first + length * 0.9);
+  const held = (settled.length > 0 ? settled : readings).map((r) => r.midi!); // a quick, broken note may have nothing in the middle
+  const around = (pitch: number) => held.filter((m) => Math.abs(m - pitch) <= 1.5);
+  let near = around(median(held)); // the others are stray readings
+  // Between two notes far apart, the middle can be a pitch that nobody sang. Then take the one with the most readings.
+  if (near.length < held.length / 2) near = held.map(around).reduce((a, b) => (b.length > a.length ? b : a));
+  // Evening out the vibrato first matters on short notes, which don't hold a whole number of waves. On notes much shorter
+  // than one wave it would only mix in the slide from the note before.
+  return median(near.length < (ONE_WAVE * 2) / 3 ? near : near.map((_, i) => smoothed(near, ONE_WAVE, i)));
 }
 
 /** Judge a take: how far was each note from the one that was asked for? */
@@ -150,7 +172,7 @@ export function scoreTake(frames: PitchFrame[], targets: Target[]): TakeResult {
 
   const starts = bestAlignment(frames, targets);
   const readings = targets.map((_, n) => frames.slice(starts[n], starts[n + 1]).filter((f) => f.midi !== null));
-  const pitches = readings.map(heldPitch);
+  const pitches = readings.map((r) => heldPitch(r));
   const errors = pitches.flatMap((p, n) => (p === null ? [] : [p - targets[n]!.midi]));
   if (errors.length === 0) return missed;
 
@@ -158,15 +180,5 @@ export function scoreTake(frames: PitchFrame[], targets: Target[]): TakeResult {
   const nearest = Math.round(typical / 12) || 0; // no -0
   const octaves = Math.abs(typical - nearest * 12) <= 3 ? nearest : 0;
 
-  return {
-    octaves,
-    notes: targets.map((target, n) => {
-      const pitch = pitches[n]!;
-      if (pitch === null) return { target, verdict: "missed", cents: null, sung: null };
-      const cents = Math.round((pitch - target.midi - octaves * 12) * 100);
-      const off = Math.abs(cents);
-      const sung = { start: readings[n]![0]!.time, end: readings[n]!.at(-1)!.time };
-      return { target, cents, sung, verdict: off <= IN_TUNE_CENTS ? "in-tune" : off <= SLIGHTLY_OFF_CENTS ? "slightly-off" : "off" };
-    }),
-  };
+  return { octaves, notes: targets.map((target, n) => resultOf(target, readings[n]!, pitches[n]!, octaves)) };
 }

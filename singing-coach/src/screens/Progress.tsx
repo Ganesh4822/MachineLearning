@@ -5,6 +5,7 @@ import { findExercise, usesFlats, type Setup, type VoiceRange } from "../music/e
 import { noteName } from "../music/notes.ts";
 import { lasting, type SavedTake } from "../saved/store.ts";
 import { summarise } from "../scoring/summary.ts";
+import { findSong, titleOf } from "../songs/song.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { ExerciseRow } from "./ExerciseRow.tsx";
 import { TakesChart, moment } from "./TakesChart.tsx";
@@ -44,14 +45,14 @@ export function Progress({ takes, range, picked = "", onPick, onPractise, onDele
         <a className="button quiet" href="#" aria-label="Back to the exercises">←</a>
         <h1>Your progress</h1>
       </header>
-      <section className="stage">{takes.length === 0 ? <p>Nothing here yet. Sing an exercise, and your takes will show up here.</p> : <Verdict takes={takes} />}</section>
+      <section className="stage">{takes.length === 0 ? <p>Nothing here yet. Sing an exercise or a song, and your takes will show up here.</p> : <Verdict takes={takes} />}</section>
 
       {habits.length > 0 && (
         <section className="next">
           <h2>What keeps coming up</h2>
           {habits.map(({ problem, times, next }) => (
             <button key={problem} className="go" onClick={() => onPractise(next)}>
-              <ExerciseRow exercise={findExercise(next.exercise)!} name={HABITS[problem]} note={`${times} of your last ${recent.length} takes. Practise “${findExercise(next.exercise)!.name}”.`} />
+              <ExerciseRow exercise={findExercise(next.exercise)!} line={next.line} name={HABITS[problem]} note={`${times} of your last ${recent.length} takes. Practise ${titleOf({ ...next, slow: false })}.`} />
             </button>
           ))}
         </section>
@@ -62,7 +63,7 @@ export function Progress({ takes, range, picked = "", onPick, onPractise, onDele
           <h2>Your takes</h2>
           <select aria-label="Exercise" value={chosen} onChange={(e) => (onPick(e.target.value), setShown(PAGE))}>
             {[...kinds].map(([key, t]) => (
-              <option key={key} value={key}>{findExercise(t.exercise)!.name}{t.slow ? ", slow" : ""}</option>
+              <option key={key} value={key}>{titleOf(t)}</option>
             ))}
           </select>
           <TakesChart key={chosen} takes={same} />
@@ -72,7 +73,7 @@ export function Progress({ takes, range, picked = "", onPick, onPractise, onDele
                 <a href={`#take-${t.when}`}>
                   <span>
                     <strong>{summarise(t.result).headline}</strong>
-                    <small>{moment.format(t.when)}, from {noteName(t.startingNote, usesFlats(findExercise(t.exercise)!, t.startingNote))}</small>
+                    <small>{moment.format(t.when)}{!findSong(t.exercise) && `, from ${noteName(t.startingNote, usesFlats(findExercise(t.exercise)!, t.startingNote))}`}</small>
                   </span>
                   <span>{Math.round(distance(t.result))} cents off</span>
                 </a>
@@ -82,7 +83,7 @@ export function Progress({ takes, range, picked = "", onPick, onPractise, onDele
           {same.length > shown && <button onClick={() => setShown(shown + PAGE)}>Show older takes</button>}
           <p className="hint">
             Your takes stay on this device and are never uploaded. {LASTING[lasting()]}
-            {lasting() !== "until-closed" && " Results are kept for every take, and the sound for the newest 50 and the first of each exercise."}
+            {lasting() !== "until-closed" && " Results are kept for every take. The sound is kept for the newest 50 and the first of each exercise, but for only the newest five whole songs."}
           </p>
           <ConfirmButton question="Delete all your takes and recordings? This can’t be undone." onConfirm={onDeleteAll}>Delete all takes</ConfirmButton>
         </section>
@@ -103,7 +104,7 @@ function Verdict({ takes }: { takes: SavedTake[] }) {
     );
   const before = Math.round(Math.max(0, trend.before));
   const now = Math.round(Math.max(0, trend.now));
-  const change = `Across all your exercises, your notes were about ${before} cents off when you started. Now it’s about ${now}.`;
+  const change = `Across everything you’ve sung, your notes were about ${before} cents off when you started. Now it’s about ${now}.`;
   const better = now < before;
   if (trend.sure === "clear" && now !== before)
     return (

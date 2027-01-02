@@ -35,7 +35,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 /* The dark area at the top of the home and range screens. */
 .stage { display: grid; gap: 18px; justify-items: start; padding: 28px 20px 24px; background: var(--lacquer); color: var(--ivory); }
-.stage p { max-width: 34em; color: #cfc5d3; }
+.stage p, .stage ol { max-width: 34em; color: #cfc5d3; }
+.stage ol { display: grid; gap: 10px; margin: 0; padding-left: 1.3em; }
 .stage strong { color: var(--ivory); }
 .stage .quiet { color: var(--ivory); }
 .stage :focus-visible { outline-color: var(--ivory); }
@@ -67,7 +68,8 @@ small { display: block; color: var(--soft); font-size: 15px; font-weight: 400; l
 .go { justify-content: flex-start; gap: 14px; width: 100%; padding: 8px 16px 8px 8px; text-align: left; }
 
 .bar { display: flex; align-items: center; gap: 4px; min-height: 60px; padding: 0 20px 0 0; }
-.bar h1 { flex: 1; font-size: 19px; letter-spacing: 0; }
+.bar h1 { flex: 1; display: -webkit-box; overflow: hidden; font-size: 19px; letter-spacing: 0; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bar p { flex: none; }
 .bar .button { padding: 0 18px; font-size: 22px; }
 .bar p { color: var(--soft); font-size: 15px; }
 .settings { display: flex; align-items: center; justify-content: space-between; padding: 0 20px 8px; }
@@ -81,11 +83,12 @@ small { display: block; color: var(--soft); font-size: 15px; font-weight: 400; l
 .graph { display: block; width: 100%; height: clamp(260px, 46vh, 420px); background: var(--lacquer); }
 .panel { display: flex; flex-direction: column; gap: 18px; padding: 20px 20px 40px; }
 .panel p { margin-top: 4px; }
-.buttons button { flex: 1 0 auto; }
+.buttons > * { flex: 1 0 auto; }
 /* Fades out at the top. Chrome also draws stray lines around a solid sticky box on some phones. */
 .action { position: sticky; bottom: 0; margin: -18px -20px -8px; padding: 18px 20px 8px; background: linear-gradient(transparent, var(--page) 14px); }
 .action .main { width: 100%; }
-@media (min-width: 560px) { .buttons button { flex: none; } .action .main { width: auto; min-width: 200px; } }
+.action .buttons .main { width: auto; }
+@media (min-width: 560px) { .buttons > * { flex: none; } .action .main { width: auto; min-width: 200px; } }
 .tips { display: grid; gap: 22px; }
 .tips h3 { margin: 0; font-size: 18px; line-height: 1.3; }
 .tips .go { margin-top: 12px; }
@@ -98,21 +101,43 @@ small { display: block; color: var(--soft); font-size: 15px; font-weight: 400; l
 
 .notes { margin: 0; padding: 0; list-style: none; }
 .notes li { display: grid; grid-template-columns: 44px minmax(60px, 1fr) minmax(130px, auto); align-items: center; gap: 14px; min-height: 44px; }
-.notes li + li { border-top: 1px solid var(--line); }
-.notes .in-tune { --tone: var(--in-tune); }
-.notes .slightly-off { --tone: var(--slightly-off); }
-.notes .off { --tone: var(--off); }
-.notes .missed { --tone: var(--soft); }
+.notes.worded li { grid-template-columns: 84px minmax(50px, 1fr) minmax(130px, auto); min-height: 52px; }
+.notes li + li, .lines li + li { border-top: 1px solid var(--line); }
+.in-tune { --tone: var(--in-tune); }
+.slightly-off { --tone: var(--slightly-off); }
+.off { --tone: var(--off); }
+.missed { --tone: var(--soft); }
 .notes li > span:last-child { color: var(--tone); font-weight: 600; }
 /* Flat on the left, sharp on the right. The shaded middle is "in tune". */
 .meter { position: relative; height: 10px; border-radius: 5px; background: linear-gradient(to right, var(--line) 37.5%, light-dark(#bfe3db, #1f5a4f) 37.5% 62.5%, var(--line) 62.5%); }
 .meter i { position: absolute; top: -3px; width: 6px; height: 16px; margin-left: -3px; border-radius: 3px; background: var(--tone); }
 
-.takes select { width: 100%; min-height: 48px; margin-top: 12px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: inherit; font: inherit; }
+select { width: 100%; min-width: 0; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: inherit; font: inherit; }
+.takes select { margin-top: 12px; }
 .takes ul { margin: 4px 0 16px; padding: 0; list-style: none; }
 .takes li + li { border-top: 1px solid var(--line); }
 .takes li a { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; color: inherit; text-decoration: none; }
 .takes .hint { margin: 16px 0 8px; }
+
+/* The words sit under the graph, on the same dark ground. What has been sung takes the colour of the playhead. */
+.graph:has(+ .words) { height: clamp(220px, 38vh, 380px); }
+.words { min-height: 118px; padding: 12px 20px 16px; background: var(--lacquer); color: var(--ivory); font-size: 22px; font-weight: 700; line-height: 1.3; }
+.words p + p { margin-top: 6px; color: #aaa1b1; font-size: 16px; font-weight: 400; }
+.words .sung { color: #ff6b7c; }
+
+.lines ol { margin: 4px 0 0; padding: 0; list-style: none; }
+.lines a { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 10px 0; color: inherit; text-decoration: none; }
+.lines a > span + span { flex: none; color: var(--tone); font-weight: 600; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* for screen readers */
+.choice { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.choice input { width: 22px; height: 22px; margin: 0; accent-color: var(--felt); }
+
+.add { display: grid; gap: 10px; justify-items: start; padding: 8px 20px 0; }
+.add input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.add .button:focus-within { outline: 3px solid light-dark(#17141a, #fff6e6); outline-offset: 2px; }
+.add .problem:empty { display: none; }
+.add + nav { padding-top: 8px; }
+.hint a { color: inherit; }
 
 /* The same dark ground and colours as the pitch graph: ivory is your voice, green is in tune. */
 .chart { margin: 12px -20px 0; padding: 14px 16px 6px 14px; background: var(--lacquer); color: #cfc5d3; }

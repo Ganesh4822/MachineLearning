@@ -1,17 +1,19 @@
-import { findExercise, fitsRange, startingNoteLimits, type Setup, type VoiceRange } from "../music/exercises.ts";
+import { findExercise, fitsRange, startingNoteLimits, type Chosen, type Setup, type VoiceRange } from "../music/exercises.ts";
 import { noteName } from "../music/notes.ts";
-import { average, IN_TUNE_CENTS, median, type NoteResult, type TakeResult } from "../scoring/score.ts";
+import { average, IN_TUNE_CENTS, median, room, type NoteResult, type TakeResult } from "../scoring/score.ts";
+import { findSong, nameOfLine, type Song } from "../songs/song.ts";
 import type { Shape } from "./shape.ts";
 
 /** Everything the coach needs to know about a finished take. */
-export interface Performance extends Required<Setup> {
+export interface Performance extends Chosen {
   result: TakeResult;
   shapes: (Shape | null)[];
 }
 
 export type Problem =
   | "start" | "missed" | "flat" | "sharp" | "sinking" | "rising" | "short-jumps" | "long-jumps" | "flat-top" | "sharp-top"
-  | "wrong-notes" | "uneven" | "slides" | "unsteady" | "fading" | "climbing" | "rushing";
+  | "wrong-notes" | "uneven" | "slides" | "unsteady" | "fading" | "climbing" | "rushing"
+  | "wrong-key" | "behind" | "ahead" | "hard-line"; // only in songs
 
 export interface Tip {
   problem: Problem;
@@ -47,48 +49,55 @@ const SLIDING = (semitones: number) => 0.15 + 0.01 * semitones;
 export function coach(take: Performance, range: VoiceRange): Tip[] {
   const heard = take.result.notes.filter((n): n is Heard => n.cents !== null);
   if (heard.length === 0) return [];
+  const song = findSong(take.exercise);
   const long = longNotes(take);
-  // A voice that wavers or sags takes a while to settle on each note, which looks just like sliding.
-  const sliding = long.length > 0 ? [] : slides(take);
-  const found = [...missedNotes(take), ...pitchProblems(take, heard), ...long, ...sliding, ...rushing(heard)].map((tip) => ({ ...tip, next: reachable(tip.next, take, range) }));
+  // A voice that wavers or sags takes a while to settle on each note, which looks just like sliding. In songs, many styles slide on purpose.
+  const sliding = long.length > 0 || song ? [] : slides(take);
+  const time = song ? offTheBeat(take) : rushing(heard);
+  const pitch = (song && wrongKey(take, heard)) ?? (song && take.line === undefined ? songProblems(take, heard, song) : pitchProblems(take, heard));
+  const found = [...missedNotes(take), ...pitch, ...long, ...sliding, ...time].map((tip) => ({ ...tip, next: reachable(tip.next, take, range) }));
   // Nothing stands out, but the take wasn't good enough to move on from either.
   if (found.length === 0 && inTune(take.result) < take.result.notes.length * GOOD) found.push({ ...uneven(take, heard.map((n) => n.cents)), title: "Close, but not all in tune" });
   found.sort((a, b) => b.size - a.size);
   // Two tips that lead to the same exercise are one thing to work on.
-  return found.filter((tip, i) => found.findIndex((t) => t.next?.exercise === tip.next?.exercise) === i).slice(0, 2);
+  return found.filter((tip, i) => found.findIndex((t) => t.next?.exercise === tip.next?.exercise && t.next?.line === tip.next?.line) === i).slice(0, 2);
 }
 
 /** Keep a suggestion inside the singer's range and at their speed, and don't send them to what they have just sung. */
 function reachable(next: Setup | null, take: Performance, range: VoiceRange): Setup | null {
   const exercise = next && findExercise(next.exercise);
-  if (!exercise || !fitsRange(exercise, range)) return null;
+  if (!exercise || (!exercise.times && !fitsRange(exercise, range))) return null;
   const { lowest, highest } = startingNoteLimits(exercise, range);
   const startingNote = next.startingNote === undefined ? undefined : Math.max(lowest, Math.min(highest, next.startingNote));
   const slow = next.slow ?? take.slow;
-  const same = next.exercise === take.exercise && (startingNote ?? take.startingNote) === take.startingNote && slow === take.slow;
+  const { line } = next;
+  const same = next.exercise === take.exercise && (startingNote ?? take.startingNote) === take.startingNote && slow === take.slow && line === take.line;
   if (same) return null;
-  return { exercise: next.exercise, slow, ...(startingNote !== undefined && { startingNote }) };
+  return { exercise: next.exercise, slow, ...(startingNote !== undefined && { startingNote }), ...(line !== undefined && { line }) };
 }
 
-const again = ({ exercise, startingNote, slow }: Performance, change: Partial<Setup>): Setup => ({ exercise, startingNote, slow, ...change });
+const again = ({ exercise, startingNote, slow, line }: Performance, change: Partial<Setup>): Setup => ({ exercise, startingNote, slow, ...(line !== undefined && { line }), ...change });
 
 /** The slower speed helps most people; if that's the speed they're at, something simpler. */
 const easier = (take: Performance): Setup => (take.slow ? { exercise: take.exercise === "three-notes" ? "hold" : "three-notes", slow: true } : again(take, { slow: true }));
 
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const about = (cents: number) => `about ${Math.round(Math.abs(cents) / 5) * 5} cents`;
 
 function missedNotes(take: Performance): Tip[] {
   const { notes } = take.result;
-  const missed = notes.filter((n) => n.cents === null).map((n) => n.target.midi);
-  if (missed.length === 0) return [];
-  const heard = notes.filter((n) => n.cents !== null).map((n) => n.target.midi);
+  const gone = notes.filter((n) => n.cents === null);
+  const swallowed = gone.length === 1 && room(gone[0]!.target) > 1; // one quick syllable, which happens to everyone
+  if (gone.length === 0 || swallowed || gone.length < notes.length * 0.1) return []; // a few in a long song are nothing to worry about
+  const missed = gone.map((n) => n.target.midi);
+  const heard = notes.filter((n) => n.cents !== null).map((n) => n.target.midi).sort((a, b) => a - b);
+  const mostly = (beyond: (midi: number) => boolean) => missed.filter(beyond).length >= missed.length * 0.8;
   const tip = { problem: "missed" as const, title: missed.length === 1 ? "One note went missing" : `${missed.length} notes went missing`, size: 1 + (4 * missed.length) / notes.length };
   const which = missed.length === 1 ? "It was the" : "They were the";
   const end = missed.length === 1 ? "one" : "ones";
-  if (Math.min(...missed) > Math.max(...heard))
+  if (mostly((midi) => midi > heard[Math.floor(heard.length * 0.9)]!))
     return [{ ...tip, seen: `${which} highest ${end}.`, advice: "Start a few notes lower, where the top is easier to reach.", next: again(take, { startingNote: take.startingNote - 3 }) }];
-  if (Math.max(...missed) < Math.min(...heard))
+  if (mostly((midi) => midi < heard[Math.ceil(heard.length * 0.1) - 1]!))
     return [{ ...tip, seen: `${which} lowest ${end}.`, advice: "Start a few notes higher, where the bottom is easier to reach.", next: again(take, { startingNote: take.startingNote + 3 }) }];
   return [{ ...tip, seen: `I couldn’t hear ${missed.length === 1 ? "it" : "them"}.`, advice: "Keep your voice going right through every note, and bring the phone a little closer.", next: null }];
 }
@@ -115,10 +124,79 @@ function pitchProblems(take: Performance, heard: Heard[]): Tip[] {
   if (pattern) tips.push(patternTip(pattern, take));
   const left = pattern?.left ?? errors;
 
-  const wrong = heard.filter((_, i) => Math.abs(left[i]!) >= WRONG_NOTE);
-  if (wrong.length > 0 && wrong.length <= heard.length / 3 && average(left.map(Math.abs).filter((e) => e < WRONG_NOTE)) < UNEVEN) tips.push(wrongNotes(wrong, take));
-  else if (average(left.map(Math.abs)) >= UNEVEN) tips.push(uneven(take, left));
+  const sizes = heard.map((n, i) => Math.abs(left[i]!) / room(n.target));
+  const wrong = heard.filter((_, i) => sizes[i]! >= WRONG_NOTE);
+  if (wrong.length > 0 && wrong.length <= heard.length / 3 && average(sizes.filter((e) => e < WRONG_NOTE)) < UNEVEN) tips.push(wrongNotes(wrong, take));
+  else if (average(sizes) >= UNEVEN) tips.push(uneven(take, left));
   return tips;
+}
+
+/** In songs, singing all the right steps from the wrong note means being in another key than the band. */
+function wrongKey(take: Performance, heard: Heard[]): Tip[] | null {
+  const middle = median(heard.map((n) => n.cents));
+  if (Math.abs(middle) < WRONG_START || heard.length < 4 || heard.filter((n) => Math.abs(n.cents - middle) <= 60).length < heard.length * 0.8) return null;
+  const semitones = Math.round(middle / 100);
+  const away = `${count(Math.abs(semitones), "semitone")} ${middle < 0 ? "lower" : "higher"}`;
+  return [{ problem: "wrong-key", title: "Right tune, but not in the band’s key", seen: `You sang it ${away} than the music.`, advice: "That may be where your voice feels at home, so let the band come to you.", next: again(take, { startingNote: take.startingNote + semitones }), size: 4 }];
+}
+
+const HARD = 0.6; // the share of notes in tune below which a line needs work
+
+/** What stands out in a whole song. It has too many notes to go through one by one, so this looks at many of them together. */
+function songProblems(take: Performance, heard: Heard[], song: Song): Tip[] {
+  const tips: Tip[] = [];
+  const middle = median(heard.map((n) => n.cents));
+  const sameSide = heard.filter((n) => Math.sign(n.cents) === Math.sign(middle));
+  if (Math.abs(middle) >= LEANING && sameSide.length >= heard.length * 0.75) tips.push(leaning(middle, false));
+
+  const heights = heard.map((n) => n.target.midi).sort((a, b) => a - b);
+  const high = heard.filter((n) => n.target.midi >= heights[Math.floor(heights.length * 0.8)]!);
+  const others = heard.filter((n) => !high.includes(n));
+  const apart = high.length >= 4 && others.length >= 4 ? median(high.map((n) => n.cents)) - median(others.map((n) => n.cents)) : 0;
+  if (Math.abs(apart) >= GROWING)
+    tips.push({
+      problem: apart < 0 ? "flat-top" : "sharp-top",
+      title: `Your high notes went ${apart < 0 ? "flat" : "sharp"}`,
+      seen: `They were ${about(apart)} ${apart < 0 ? "lower" : "higher"} than they should be, compared with the rest.`,
+      advice: apart < 0 ? "Try the song a little lower, where they’re easier to reach." : "Ease off on the way up, because pushing harder raises the pitch. A lower key helps too.",
+      next: again(take, { startingNote: take.startingNote - 2 }),
+      size: Math.abs(apart) / GROWING,
+    });
+
+  const lines = song.lines.flatMap(({ from, to }, line) => {
+    const notes = take.result.notes.slice(from, to);
+    return notes.length === to - from ? { line, all: notes.length, right: notes.filter((n) => n.verdict === "in-tune").length } : []; // not if it was cut short
+  });
+  const hardest = lines.sort((a, b) => a.right / a.all - b.right / b.all)[0];
+  if (hardest && lines.length > 1 && hardest.right < hardest.all * HARD)
+    tips.push({
+      problem: "hard-line",
+      title: "One line to work on",
+      seen: `“${nameOfLine(song, hardest.line)}” had ${hardest.right} of ${hardest.all} notes in tune.`,
+      advice: "Sing just that line a few times, slowly at first.",
+      next: again(take, { line: hardest.line, slow: true }),
+      size: 1 + inTune(take.result) / take.result.notes.length - hardest.right / hardest.all,
+    });
+  return tips;
+}
+
+const LATE = 0.15; // seconds; even singers who listen to each other are often a tenth of a second apart
+const EARLY = 0.12;
+
+/** Whether someone sang with the music. */
+function offTheBeat({ result: { late = 0 } }: Performance): Tip[] {
+  if (late < LATE && late > -EARLY) return [];
+  const [behind, seconds] = [late > 0, (Math.round(Math.abs(late) * 10) / 10).toFixed(1)];
+  return [
+    {
+      problem: behind ? "behind" : "ahead",
+      title: behind ? "You were behind the music" : "You were ahead of the music",
+      seen: `Most notes came about ${seconds} seconds ${behind ? "late" : "early"}.`,
+      advice: `${behind ? "Breathe in while the line before is still ending, so that you’re ready when yours begins." : "Wait for the beat, and listen to the band more than to yourself."} If it felt right, measure your headphones again.`,
+      next: null,
+      size: Math.abs(late) / (behind ? LATE : EARLY),
+    },
+  ];
 }
 
 function uneven(take: Performance, errors: number[]): Tip {
@@ -152,7 +230,7 @@ function findPattern(heard: Heard[], errors: number[]): Pattern | null {
   const heights = heard.map((n) => n.target.midi);
   const scaled = (values: number[]) => values.map((v) => (v - Math.min(...values)) / (Math.max(...values) - Math.min(...values) || 1));
   const shapes: [Pattern["kind"], number, number[]][] = [["leaning", LEANING, heard.map(() => 1)]];
-  if (heard.length >= 4) {
+  if (heard.length >= 4 && Math.min(...heights) < Math.max(...heights)) {
     shapes.push(["with-height", GROWING, scaled(heights)]);
     // In a tune that only goes up, later and higher are the same thing.
     if (heights.some((h, i) => i > 0 && h < heights[i - 1]!)) shapes.push(["over-time", GROWING, scaled(starts)]);

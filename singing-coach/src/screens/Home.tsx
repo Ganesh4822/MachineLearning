@@ -2,6 +2,8 @@ import { practiseNext } from "../coaching/next.ts";
 import { EXERCISES, findExercise, fitsRange, type Setup, type VoiceRange } from "../music/exercises.ts";
 import { noteName } from "../music/notes.ts";
 import type { SavedTake } from "../saved/store.ts";
+import { BUILT_IN } from "../songs/builtin.ts";
+import { findSong, nameOfLine } from "../songs/song.ts";
 import { ExerciseRow } from "./ExerciseRow.tsx";
 import { Keyboard } from "./Keyboard.tsx";
 
@@ -18,6 +20,8 @@ interface Props {
 
 export function Home({ range, takes, onChoose, onPractise }: Props) {
   const suggestion = range && takes && practiseNext(takes, range);
+  const song = suggestion && findSong(suggestion.next.exercise);
+  const line = suggestion?.next.line;
   return (
     <main>
       <section className="stage">
@@ -42,9 +46,18 @@ export function Home({ range, takes, onChoose, onPractise }: Props) {
         <section className="next">
           <h2>Practise next</h2>
           <button className="go" onClick={() => onPractise(suggestion.next)}>
-            <ExerciseRow exercise={findExercise(suggestion.next.exercise)!} note={suggestion.why} />
+            <ExerciseRow exercise={findExercise(suggestion.next.exercise)!} line={line} name={song && line !== undefined ? `“${nameOfLine(song, line)}”` : undefined} note={suggestion.why} />
           </button>
           {takes.length > 0 && <a className="button" href="#progress">See your progress</a>}
+        </section>
+      )}
+
+      {range && (
+        <section className="next">
+          <h2>Songs</h2>
+          <a className="button go" href="#songs">
+            <ExerciseRow exercise={BUILT_IN[0]!} name="Sing along with a band" note="Old favourites, or your own MIDI and karaoke files" />
+          </a>
         </section>
       )}
 

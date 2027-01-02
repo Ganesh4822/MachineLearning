@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { perform } from "../../test/perform.ts";
-import { deleteAllTakes, deleteTake, lasting, loadTakes, openTake, recordingsToDrop, saveTake, type SavedTake } from "./store.ts";
+import { midiFile } from "../../test/midi.ts";
+import { perform, performSong } from "../../test/perform.ts";
+import { addExercise, removeExercise } from "../music/exercises.ts";
+import { BUILT_IN } from "../songs/builtin.ts";
+import { newSong, readSong } from "../songs/song.ts";
+import { deleteAllTakes, deleteSong, deleteTake, lasting, loadSongs, loadTakes, openTake, recordingsToDrop, saveSong, saveTake, type SavedTake } from "./store.ts";
+
+for (const song of BUILT_IN) addExercise(song);
 
 const DAY = 24 * 60 * 60 * 1000;
 const saved = (when: number, exercise = "three-notes"): SavedTake => ({ ...perform(exercise), when });
@@ -47,12 +53,49 @@ describe("saved takes, when the browser won't save them", () => {
   });
 });
 
+describe("saved songs", () => {
+  const file = midiFile([{ name: "Melody", notes: [60, 62, 64, 65, 67, 65, 64, 62, 60, 62].map((midi, i) => [midi, i, 1]) }]);
+
+  it("come back as they were, with their takes, and go away together", async () => {
+    const saved = newSong("mine.mid", file, 5);
+    const song = readSong(saved);
+    await saveSong(saved);
+    expect((await loadSongs()).map((s) => readSong(s).steps)).toEqual([song.steps]);
+
+    addExercise(song);
+    const [mine, other] = [{ ...performSong(song.id), when: 1 * DAY }, { ...performSong("twinkle", {}, { line: 2 }), when: 2 * DAY }];
+    for (const take of [mine, other]) await saveTake(take, sound(take));
+    expect(await loadTakes()).toEqual([mine, other]);
+
+    removeExercise(song.id); // as long as a song hasn't been read, its takes wait
+    expect(await loadTakes()).toEqual([other]);
+    addExercise(song);
+    await deleteSong(5);
+    expect([await loadSongs(), await loadTakes()]).toEqual([[], [other]]);
+    expect((await openTake(mine)).samples).toHaveLength(0);
+    await deleteAllTakes();
+  });
+
+  it("don't show takes that no longer have the same notes", async () => {
+    const take = { ...performSong("twinkle", {}, { line: 2 }), when: 3 * DAY };
+    await saveTake({ ...take, line: 99 }, sound(take));
+    await saveTake({ ...take, when: 4 * DAY, result: { ...take.result, notes: take.result.notes.slice(1) } }, sound(take));
+    expect(await loadTakes()).toEqual([]);
+    await deleteAllTakes();
+  });
+});
+
 describe("which recordings to keep", () => {
   const takes = Array.from({ length: 60 }, (_, i) => ({ when: i, exercise: i % 2 ? "hold" : "chord" }));
   const all = takes.map((t) => t.when);
 
   it("drops the oldest, apart from the first of each exercise", () => {
     expect(recordingsToDrop(takes, all).sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it("keeps only the newest five whole songs, but lines like any other take", () => {
+    const songs = Array.from({ length: 16 }, (_, i) => ({ when: i, exercise: "twinkle", ...(i % 2 && { line: i % 6 }) }));
+    expect(recordingsToDrop(songs, songs.map((t) => t.when))).toEqual([0, 2, 4]);
   });
 
   it("drops nothing while there are few, or when they're already gone", () => {

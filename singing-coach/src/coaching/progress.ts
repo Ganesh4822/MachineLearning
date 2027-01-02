@@ -19,8 +19,8 @@ export const ENOUGH_TAKES = 10;
 const CLEAR = 3.5;
 const MAYBE = 2;
 
-/** The same exercise at the same speed: the only takes it's fair to compare. */
-export const sameThing = (take: Pick<Performance, "exercise" | "slow">) => `${take.exercise}${take.slow ? " slow" : ""}`;
+/** The same exercise, or line of a song, at the same speed: the only takes it's fair to compare. */
+export const sameThing = ({ exercise, line, slow }: Pick<Performance, "exercise" | "line" | "slow">) => `${exercise}${line === undefined ? "" : ` line ${line}`}${slow ? " slow" : ""}`;
 
 /**
  * Is the singer getting closer to the notes? Every exercise has its own level, and they all share one rate of change,
