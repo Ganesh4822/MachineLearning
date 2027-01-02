@@ -54,9 +54,10 @@ On an iPhone, turn silent mode off first, or you won't hear the tune.
 
 **Work on the hard lines.** After a song you see how each line went. Tap one to look at it closely, and to sing it by itself, slowly if you like.
 
-Two things to know:
+Three things to know:
 
 - The band is a simple synthesizer, not real instruments.
+- The app keeps the phone's screen on while you sing. Where it isn't allowed to, such as inside another site's page, it asks you to touch the screen now and then.
 - On an iPhone, the sound can [move from the headphones to the phone's speaker](https://bugs.webkit.org/show_bug.cgi?id=282939) when the microphone is on, or [get duller](https://bugs.webkit.org/show_bug.cgi?id=311451). If that happens, songs won't work well there.
 
 ## What it tells you

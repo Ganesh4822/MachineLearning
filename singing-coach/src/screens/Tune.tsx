@@ -81,6 +81,7 @@ export function Tune({ exercise, setup, range, player, takes, hint, first, start
         <div aria-live="polite">
           {stage.name === "problem" && <p className="problem" role="alert">{stage.message}</p>}
           {busy && <h2>{SAY[stage.name as keyof typeof SAY]}</h2>}
+          {wholeSong && tune.mayGoDark && (stage.name === "ready" || stage.name === "singing") && <p>Touch the screen now and then, so that it stays on.</p>}
           {stage.name === "idle" && <p>{hint}</p>}
           {summary && (
             <>
@@ -152,6 +153,7 @@ function useTune(player: Player, length: number, opened: Take | undefined, onTak
   const [stage, setStage] = useState<Stage>(opened ? { name: "done", take: opened } : { name: "idle" });
   const [replaying, setReplaying] = useState<"tune" | "take" | null>(null);
   const [beat, setBeat] = useState<number>();
+  const [mayGoDark, setMayGoDark] = useState(false); // the screen, on a phone that can't be told to keep it on
   const running = useRef(new AbortController());
   const live = useRef<{ ctx: AudioContext; start: number; lag: number; pitch?: LivePitch } | null>(null);
   const line = useRef<PitchFrame[]>(opened?.frames ?? []);
@@ -198,7 +200,10 @@ function useTune(player: Player, length: number, opened: Take | undefined, onTak
         },
       };
       const enough = new Promise<void>((resolve) => (finish.current = resolve));
-      const take = await withScreenOn(() => player.record(ctx, { hearFirst, anyway, enough, signal }, progress));
+      const take = await withScreenOn(
+        () => player.record(ctx, { hearFirst, anyway, enough, signal }, progress),
+        () => setMayGoDark(matchMedia("(pointer: coarse)").matches),
+      );
       if (!take) return stop();
       line.current = take.frames; // the careful readings replace the quick ones
       setStage({ name: "done", take });
@@ -232,5 +237,5 @@ function useTune(player: Player, length: number, opened: Take | undefined, onTak
     }
   }
 
-  return { stage, replaying, beat, look, clock, sing, stop, replay, silence: () => void begin(), finish: () => finish.current() };
+  return { stage, replaying, beat, mayGoDark, look, clock, sing, stop, replay, silence: () => void begin(), finish: () => finish.current() };
 }

@@ -371,9 +371,11 @@ const checks: Record<string, () => Promise<void>> = {
 
   "someone who stops early is judged on what they sang": () =>
     withSinger("early", singerAlong("early", "amazing-grace", {}), async (page) => {
+      await page.evaluate(() => Object.defineProperty(navigator, "wakeLock", { value: undefined })); // as inside some other sites
       await openSong(page, "amazing-grace");
       await page.click("button:text-is('Start')");
       await page.waitForSelector("text=Sing!");
+      await page.waitForSelector("text=Touch the screen now and then");
       await page.waitForTimeout(10500);
       await page.click("text=Finish here");
       await page.waitForSelector("text=Hear yourself");
