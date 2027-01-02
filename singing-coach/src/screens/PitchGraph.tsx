@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Target } from "../music/exercises.ts";
 import { isBlackKey, noteName } from "../music/notes.ts";
-import { IN_TUNE_CENTS, type NoteResult, type PitchFrame, type Verdict } from "../scoring/score.ts";
+import { IN_TUNE_CENTS, room, type NoteResult, type PitchFrame, type Verdict } from "../scoring/score.ts";
 
 export interface Moment {
   /** Seconds from the start of the tune, or null to hide the playhead. Negative while counting in. */
@@ -37,6 +37,12 @@ const BLOCK: Record<Verdict | "waiting", [block: string, bullseye: string]> = {
 };
 const KEYS = 46; // width of the piano keys on the left
 const MARGIN = 4; // semitones shown above and below the tune
+const SPARE = 0.35; // seconds shown before and after it
+// Tunes longer than this move past while they play, so many seconds at a time. They stand still to look back on.
+const LONGEST = 14;
+const AT_A_TIME = 7;
+const PLAYHEAD = 0.3; // how far along it is then, as a share of the width
+const COUNTED = 3; // the last beats before the singing, shown in large numbers
 
 export function PitchGraph({ targets, flats, results, octaves = 0, look, moving, countIn, label }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -51,10 +57,12 @@ export function PitchGraph({ targets, flats, results, octaves = 0, look, moving,
     const extra = Math.max(0, 14 - (Math.max(...notes) - Math.min(...notes) + MARGIN * 2)) / 2;
     const bottom = Math.min(...notes) - MARGIN - Math.ceil(extra);
     const top = Math.max(...notes) + MARGIN + Math.ceil(extra);
-    const from = -0.35;
-    const to = targets.at(-1)!.end + 0.35;
+    const length = targets.at(-1)!.end;
 
     const draw = () => {
+      const { time, line } = look();
+      const from = time !== null && length > LONGEST ? time - AT_A_TIME * PLAYHEAD : -SPARE;
+      const to = time !== null && length > LONGEST ? from + AT_A_TIME : length + SPARE;
       const width = element.clientWidth;
       const height = element.clientHeight;
       const sharp = window.devicePixelRatio || 1;
@@ -77,12 +85,14 @@ export function PitchGraph({ targets, flats, results, octaves = 0, look, moving,
         }
       }
 
+      const gap = Math.min(3, (x(1) - x(0)) * 0.05); // between notes; less when a whole song is squeezed in
       targets.forEach((target, i) => {
+        if (target.end < from || target.start > to) return;
         const result = results?.[i];
         const [block, bullseye] = BLOCK[result?.verdict ?? "waiting"];
-        const left = x(target.start) + 1.5;
-        const wide = x(target.end) - x(target.start) - 3;
-        const inner = (row * IN_TUNE_CENTS * 2) / 100;
+        const left = x(target.start) + gap / 2;
+        const wide = x(target.end) - x(target.start) - gap;
+        const inner = (row * IN_TUNE_CENTS * 2 * room(target)) / 100;
         g.fillStyle = block;
         g.beginPath();
         g.roundRect(left, y(target.midi) - row / 2, wide, row, Math.min(5, row / 2));
@@ -94,6 +104,8 @@ export function PitchGraph({ targets, flats, results, octaves = 0, look, moving,
       });
 
       // Piano keys, drawn over the rows so they always look solid.
+      g.fillStyle = LACQUER;
+      g.fillRect(0, 0, KEYS, height);
       g.fillStyle = IVORY;
       g.fillRect(0, 0, KEYS - 4, height);
       for (let m = bottom; m <= top; m++) {
@@ -116,8 +128,6 @@ export function PitchGraph({ targets, flats, results, octaves = 0, look, moving,
         g.fillText(noteName(m, flats), isBlackKey(m) ? 3 : KEYS - 7, y(m) + 0.5);
       }
 
-      const { time, line } = look();
-
       // A voice far outside the picture is folded into it by whole octaves; just outside, it rides the edge.
       const place = (midi: number) => {
         let m = midi - octaves * 12;
@@ -125,9 +135,13 @@ export function PitchGraph({ targets, flats, results, octaves = 0, look, moving,
         while (m > top + 3) m -= 12;
         return y(Math.max(bottom, Math.min(top, m)));
       };
-      g.lineWidth = 3.5;
+      g.lineWidth = to - from > LONGEST * 1.5 ? 1.5 : 3.5;
       g.lineCap = g.lineJoin = "round";
       g.strokeStyle = IVORY;
+      g.save();
+      g.beginPath();
+      g.rect(KEYS, 0, width, height); // not over the keys when it moves past
+      g.clip();
       g.beginPath();
       let last: PitchFrame | null = null;
       for (const point of line) {
@@ -141,15 +155,20 @@ export function PitchGraph({ targets, flats, results, octaves = 0, look, moving,
         last = point;
       }
       g.stroke();
+      g.restore();
 
-      if (results) {
+      if (results && length <= LONGEST) {
         g.textAlign = "center";
         font(13, 700);
+        let taken = 0; // how far to the right there is a number already
         results.forEach(({ target, cents }) => {
           const above = y(target.midi) - row / 2 - 11;
           const text = cents === null ? "?" : cents === 0 ? "0" : `${cents > 0 ? "+" : "−"}${Math.abs(cents)}`;
           const middle = (x(target.start) + x(target.end)) / 2;
           const half = g.measureText(text).width / 2 + 4;
+          // Quick notes have no room for their numbers. They are in the list below.
+          if (x(target.end) - x(target.start) < 16 || middle - half < taken || middle + half < KEYS || middle - half > width) return;
+          taken = middle + half;
           g.fillStyle = LACQUER;
           g.globalAlpha = 0.8;
           g.beginPath();
@@ -180,7 +199,7 @@ export function PitchGraph({ targets, flats, results, octaves = 0, look, moving,
         g.textAlign = "center";
         g.fillStyle = IVORY;
         font(Math.min(120, height * 0.4), 700);
-        g.fillText(String(beats), (KEYS + width) / 2, height / 2);
+        if (beats <= COUNTED) g.fillText(String(beats), (KEYS + width) / 2, height / 2);
       }
     };
 

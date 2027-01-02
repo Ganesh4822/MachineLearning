@@ -36,6 +36,15 @@ export async function askForMicrophone(): Promise<void> {
   allowed = true;
 }
 
+/**
+ * Tell an iPhone that the page plays and records at the same time. People report that without this, opening the
+ * microphone moves the sound from the headphones to the phone's speaker. Other browsers don't have this setting.
+ */
+function playWhileRecording(on: boolean) {
+  const { audioSession } = navigator as { audioSession?: { type: string } };
+  if (audioSession) audioSession.type = on ? "play-and-record" : "auto";
+}
+
 const recorders = new WeakMap<AudioContext, Promise<void>>();
 
 /** Fetch the part that records. Done ahead of time, the count-in can start as soon as the microphone is on. */
@@ -69,8 +78,9 @@ export class Microphone {
     this.nodes = [source, this.analyser, recorder];
   }
 
-  static async open(ctx: AudioContext): Promise<Microphone> {
+  static async open(ctx: AudioContext, { withMusic = false } = {}): Promise<Microphone> {
     const ready = loadRecorder(ctx);
+    playWhileRecording(withMusic);
     const stream = await openStream();
     try {
       await ready;
@@ -94,8 +104,14 @@ export class Microphone {
     return out;
   }
 
+  /** What the device calls it, such as "MacBook Pro Microphone". */
+  get name() {
+    return this.stream.getAudioTracks()[0]?.label ?? "";
+  }
+
   close() {
     for (const node of this.nodes) node.disconnect();
     for (const track of this.stream.getTracks()) track.stop();
+    playWhileRecording(false);
   }
 }

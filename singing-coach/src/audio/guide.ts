@@ -1,4 +1,5 @@
 import { midiToHz } from "../music/notes.ts";
+import { inTurn } from "./context.ts";
 
 // Strength of each harmonic. Phone speakers can't play the low end of a deep note, but the ear works out
 // the pitch from the harmonics above it, so the tone has plenty of them.
@@ -15,7 +16,8 @@ export function playNotes(ctx: AudioContext, notes: GuideNote[], at: number, vol
   const out = new GainNode(ctx, { gain: volume });
   out.connect(ctx.destination);
   const wave = ctx.createPeriodicWave(new Float32Array(HARMONICS.length), Float32Array.from(HARMONICS));
-  const tones = notes.map(({ midi, start, end }) => {
+  const tones = new Set<OscillatorNode>();
+  const silence = inTurn(ctx, notes, (note) => at + note.start, ({ midi, start, end }) => {
     const tone = new OscillatorNode(ctx, { type: "custom", periodicWave: wave, frequency: midiToHz(midi) });
     const envelope = new GainNode(ctx, { gain: 0 });
     const on = at + start;
@@ -27,9 +29,11 @@ export function playNotes(ctx: AudioContext, notes: GuideNote[], at: number, vol
     tone.connect(envelope).connect(out);
     tone.start(on);
     tone.stop(off + 0.15);
-    return tone;
+    tone.onended = () => tones.delete(tone);
+    tones.add(tone);
   });
   return () => {
+    silence();
     out.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
     for (const tone of tones) tone.stop(ctx.currentTime + 0.1);
   };

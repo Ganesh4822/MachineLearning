@@ -1,6 +1,6 @@
 import { shapesOf, type Shape } from "../coaching/shape.ts";
 import type { Target } from "../music/exercises.ts";
-import { analyse } from "../pitch/analyse.ts";
+import { analyse, resample } from "../pitch/analyse.ts";
 import { scoreTake, type PitchFrame, type TakeResult } from "../scoring/score.ts";
 import { until } from "./context.ts";
 import { playNotes, type GuideNote } from "./guide.ts";
@@ -17,24 +17,34 @@ export interface Take {
   shapes: (Shape | null)[];
 }
 
-/** What is happening. `start` is the moment on the audio clock when the tune begins. */
+/** What is happening. `start` is the moment on the audio clock when the singer hears the tune begin. */
 export interface TakeProgress {
   listening(start: number): void;
-  ready(start: number, mic: Microphone): void;
+  /** `lag` is how long the microphone takes to pass on what it hears, and `beat` the time between counts, in seconds. */
+  ready(start: number, mic: Microphone, lag: number, beat: number): void;
   singing(): void;
   checking(): void;
 }
 
+const LONG = 30; // seconds
+const LIGHTER = 24000; // samples a second, still plenty for a voice
+
+/** A take to save. Long ones are made half the size, because a whole song would take up a lot of a phone's space. */
+export async function lighter(take: Take): Promise<Take> {
+  if (take.samples.length < LONG * take.sampleRate || take.sampleRate <= LIGHTER) return take;
+  return { ...take, samples: await resample(take.samples, take.sampleRate, LIGHTER), sampleRate: LIGHTER };
+}
+
 export const COUNT_IN_BEATS = 3;
-const BEFORE = 0.15;
-const AFTER = 0.6; // for people who come in late
+export const BEFORE = 0.15;
+export const AFTER = 0.6; // for people who come in late
 
 /** Three short notes on the first pitch: they give the speed and the note to start on. */
-const countIn = (midi: number, beat: number): GuideNote[] =>
+export const countIn = (midi: number, beat: number): GuideNote[] =>
   Array.from({ length: COUNT_IN_BEATS }, (_, i) => ({ midi, start: i * beat, end: i * beat + 0.25 }));
 
 /** The delay between the app playing a sound and the speaker making it, so the picture matches what is heard. */
-const speakerDelay = (ctx: AudioContext) => ctx.outputLatency || 0;
+export const speakerDelay = (ctx: AudioContext) => ctx.outputLatency || 0;
 
 /**
  * Play the tune, count in, record, and judge. The tune and the singing never overlap, so the microphone
@@ -62,7 +72,7 @@ export async function recordTake(ctx: AudioContext, targets: Target[], options: 
     const first = ctx.currentTime + 0.15;
     const stop = playNotes(ctx, countIn(targets[0]!.midi, beat), first, 0.35);
     const start = first + COUNT_IN_BEATS * beat + speakerDelay(ctx);
-    progress.ready(start, mic);
+    progress.ready(start, mic, 0, beat);
     await until(ctx, start, signal).finally(stop);
     progress.singing();
     await until(ctx, start + length + AFTER, signal);
