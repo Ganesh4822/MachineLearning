@@ -13,7 +13,7 @@ checks their SHA-256. Nothing is downloaded at runtime.
 
 Both come from opencv_zoo commit `48b10fa505aeb51fbd127fc60a5c660040e823b7`.
 
-To get them for the PC tool without building the app:
+To get them for the PC tool without building the app, from `local-gallery/`:
 
 ```bash
 cd android && ./gradlew downloadFaceModels

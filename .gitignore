@@ -1,21 +1,5 @@
-# Rust
-rust/target/
-*.db
-*.db-wal
-*.db-shm
-
-# Android / Gradle
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
-android/.kotlin/
-android/app/src/main/jniLibs/
-*.iml
-.idea/
+# Editor and OS clutter. Each project keeps its own .gitignore for build output.
 .DS_Store
-captures/
-
-# Face models are downloaded by the build (see models/README.md)
-models/*.onnx
-models/*.part
+.idea/
+.vscode/
+*.iml
